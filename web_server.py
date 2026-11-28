@@ -103,6 +103,7 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
         self.startup_settle_until = 0
         self.background_shuffle_command = None
         self.shuffle_disable_retry = None
+        self.spotify_request_verification = None
         self.verified_background_context = None
         self.last_poll, self.next_poll = 0, 0
         hostfile = data / 'web-host.json'
@@ -197,6 +198,8 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
         if not enabling and (observed is enabled or (not enabled and observed is None and not (sent or retry))):
             if sent and sent[:2] == (self.device, enabled):
                 self.diagnostics.emit('background.shuffle_confirmed', enabled=enabled)
+                if enabled:
+                    self.upcoming_due = 0
             self.background_shuffle_command = None
             if not enabled:
                 self.shuffle_disable_retry = None
@@ -240,6 +243,7 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
         except f.Failure as error:
             if error.status not in (502, 503, 504) and not error.uncertain:
                 raise
+            attempt = self.db.execute('SELECT before_uri FROM request_attempts WHERE song=?', (row['id'],)).fetchone()
             for _ in range(3):
                 try:
                     observed = self.api.call('/me/player')
@@ -248,7 +252,6 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
                 actual = (observed.get('device') or {}).get('id')
                 if actual and actual != self.device:
                     break
-                attempt = self.db.execute('SELECT before_uri FROM request_attempts WHERE song=?', (row['id'],)).fetchone()
                 if (actual == self.device and attempt and attempt['before_uri'] != row['uri'] and
                         self.confirm_attempt(observed, dict(row, state='accepted'))):
                     self.diagnostics.emit('request.play_confirmed_after_error', status=error.status)
@@ -274,6 +277,11 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
         except f.Failure as error:
             self.db.execute("UPDATE songs SET state='uncertain',detail=? WHERE id=?", (str(error), row['id']))
             self.db.commit()
+            if error.status in (502, 503, 504):
+                self.spotify_request_verification = {'id':row['id'], 'device':self.device, 'deadline':time.monotonic()+15}
+                self.request_playback_refresh()
+                self.reason = 'Checking whether Spotify started the requested track.'
+                return
             raise
         if observed:
             self.observe_play(observed)
@@ -281,6 +289,28 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
         else:
             self.db.execute("UPDATE songs SET state='accepted',detail='Request start accepted; awaiting observed playback' WHERE id=?", (row['id'],))
             self.db.commit()
+
+    def verify_uncertain_spotify_request(self, state):
+        check = self.spotify_request_verification
+        if not check:
+            return True
+        row = self.db.execute("SELECT * FROM songs WHERE id=? AND state='uncertain'", (check['id'],)).fetchone()
+        if not self.enabled or not row or self.device != check['device']:
+            self.spotify_request_verification = None
+            return True
+        actual = (state.get('device') or {}).get('id')
+        if actual == check['device']:
+            attempt = self.db.execute('SELECT before_uri FROM request_attempts WHERE song=?', (row['id'],)).fetchone()
+            if attempt and attempt['before_uri'] != row['uri'] and self.confirm_attempt(state, dict(row, state='accepted')):
+                self.diagnostics.emit('request.play_confirmed_after_error')
+                self.spotify_request_verification = None
+                self.reason = ''
+                return True
+        if (actual and actual != check['device']) or time.monotonic() >= check['deadline']:
+            self.spotify_request_verification = None
+            raise f.Failure('Spotify did not confirm the requested track. Verify the selected player and reconcile the locked request.')
+        self.next_poll = time.monotonic() + 1
+        return False
 
     def poll(self, force=False):
         if not force and time.monotonic() < self.next_poll:
@@ -312,13 +342,22 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
             if self.local_active:
                 self.poll_local()
                 return
+            shutdown = self.meta('shutdown_progress', {}).get(self.device, {})
+            if not self.enabled and not self.startup_pending and shutdown.get('phase') in ('waiting', 'offline'):
+                self.now = None
+                self.observed_device = None
+                self.updated = time.time()
+                self.spotify_upcoming = {'items':[], 'updated':0, 'error':''}
+                return
             previous = self.now or {}
             previous_updated = self.updated
             previous_device = getattr(self, 'observed_device', None)
             try:
                 state = self.api.call('/me/player')
             except f.Failure as error:
-                if ((self.shuffle_disable_retry and self.enabled and error.status == 404 and
+                if ((self.spotify_request_verification and self.enabled and
+                     time.monotonic() < self.spotify_request_verification['deadline']) or
+                        (self.shuffle_disable_retry and self.enabled and error.status == 404 and
                      time.monotonic() < self.shuffle_disable_retry['deadline']) or
                         (self.startup_pending and time.monotonic() < self.startup_pending['deadline']) or
                         (self.enabled and time.monotonic() < self.startup_settle_until and error.status == 404)):
@@ -342,6 +381,8 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
             self.observed_device = actual
             self.now = dict(track(item), playing=bool(state.get('is_playing')), progress_ms=state.get('progress_ms', 0)) if item else None
             if self.startup_pending and not self.confirm_background_start(state):
+                return
+            if not self.verify_uncertain_spotify_request(state):
                 return
             if not self.verify_background(state):
                 return
@@ -432,6 +473,7 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
             self.error = str(error)
             self.reason = str(error)
             self.startup_pending = None
+            self.spotify_request_verification = None
             self.enabled = False
             self.next_poll = time.monotonic() + 60
 

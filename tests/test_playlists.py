@@ -22,8 +22,8 @@ class PlaylistSpotify(FakeSpotify):
 
     def call(self,path,method='GET',payload=None,params=None):
         self.calls.append((path,method,params))
-        if self.denied:
-            raise f.Failure('Spotify HTTP 403. Check account, scopes and device; no automatic retry.')
+        if self.denied and path.endswith('/items'):
+            raise f.Failure('Spotify HTTP 403', status=403)
         if path=='/me/playlists':
             return {'items':[self.summary,None], 'next':'next'}
         if path=='/search':
@@ -102,7 +102,7 @@ class PlaylistTests(unittest.TestCase):
     def test_enable_requires_access_and_guests_cannot_enable(self):
         with self.assertRaises(PermissionError):self.app.action(self.guest,'/api/host/playlist',{'id':P})
         self.api.denied=True
-        with self.assertRaisesRegex(f.Failure,'Reconnect Spotify'):
+        with self.assertRaisesRegex(f.Failure,'owns or collaborates on'):
             self.app.action(self.host,'/api/host/playlist',{'id':P})
         self.assertEqual(self.app.db.execute('SELECT count(*) FROM shared_playlists').fetchone()[0],0)
 

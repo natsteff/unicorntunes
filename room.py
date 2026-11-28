@@ -244,8 +244,10 @@ class RoomFeatures(RequestHistory):
             data = self.api.call('/me/player/queue')
             items = [track(x) for x in data.get('queue', [])[:20]]
             repeated = any(a.get('uri') and a.get('uri') == b.get('uri') for a, b in zip(items, items[1:]))
-            self.spotify_upcoming = {'items': items, 'updated': time.time(), 'error': '',
-                                     'warning': 'Spotify reports the same track repeatedly. This snapshot does not prove repeat mode or actual playback order.' if repeated else ''}
+            uninformative = repeated and len({item.get('uri') for item in items}) == 1
+            self.spotify_upcoming = {'items': [] if uninformative else items, 'updated': time.time(), 'error': '',
+                                     'warning': ('Spotify returned only repeated copies of one track. Upcoming order is unavailable.'
+                                                 if uninformative else 'Spotify returned repeated tracks. Upcoming order may be inaccurate.' if repeated else '')}
         except f.Failure as error:
             self.spotify_upcoming['error'] = str(error)
 
@@ -262,8 +264,12 @@ class RoomFeatures(RequestHistory):
         try:
             return self.api.call(path, params=params)
         except f.Failure as error:
-            if '403' in str(error) or '401' in str(error):
-                raise f.Failure('Playlist access denied. Reconnect Spotify from the host desk to grant playlist read access. Spotify may restrict track browsing to playlists this account owns or collaborates on.')
+            if error.status == 401:
+                raise f.Failure('Spotify authorization expired. Reconnect Spotify from Host Desk.') from error
+            if error.status == 403 or '403' in str(error):
+                if path.endswith('/items'):
+                    raise f.Failure('Spotify denied access to this playlist’s tracks. Following a playlist can make it visible in your library. To preview it or share its tracks with guests, use a playlist the connected account owns or collaborates on.') from error
+                raise f.Failure('Spotify denied playlist access. Check which account is connected and its playlist permissions.') from error
             raise
 
     def list_playlists(self, sid, query):

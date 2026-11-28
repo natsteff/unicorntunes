@@ -222,6 +222,7 @@ class LocalPlayback:
         return response
 
     def mark_manual_playback_stop(self):
+        self.spotify_request_verification = None
         self.startup_pending = None
         self.set_meta('manual_playback_stop', time.time())
 

@@ -366,11 +366,46 @@ class BackgroundTests(unittest.TestCase):
                 self.app.play_background({'uri':CONTEXT}, 'speaker')
             spotify.assert_called_once()
 
-    def test_repeated_snapshot_warns_without_inventing_or_removing_entries(self):
+    def test_delayed_play_after_502_is_confirmed_without_a_second_write(self):
+        self.save_background()
+        self.spotify.state.update(context={'uri':CONTEXT}, shuffle_state=False)
+        self.app.submit(self.sid, A)
+        original = self.app.api.call
+
+        def call(path, method='GET', payload=None, params=None):
+            if path == '/me/player/play' and method == 'PUT':
+                raise f.Failure('Bad gateway', status=502)
+            return original(path, method, payload, params)
+
+        with patch.object(self.app.api, 'call', side_effect=call) as api, patch('web_server.time.sleep'):
+            self.app.poll(True)
+            self.assertTrue(self.app.enabled)
+            self.assertIsNotNone(self.app.spotify_request_verification)
+            self.app.poll(True)
+            self.assertEqual(self.app.queue(self.sid)[0]['state'], 'uncertain')
+            self.spotify.state.update(item={'uri':A}, progress_ms=4000)
+            self.app.poll(True)
+            self.assertTrue(self.app.enabled)
+            self.assertIsNone(self.app.spotify_request_verification)
+            self.assertEqual(self.app.db.execute('SELECT state FROM songs').fetchone()[0], 'playing')
+            self.assertEqual(sum(call.args[:2]==('/me/player/play','PUT') for call in api.call_args_list), 1)
+
+    def test_confirmed_shutdown_suppresses_stale_spotify_state(self):
+        self.app.enabled = False
+        self.app.set_meta('shutdown_progress', {'speaker':{'phase':'offline','accepted_at':0}})
+        self.app.poll(True)
+        self.assertIsNone(self.app.now)
+        self.assertEqual(self.app.spotify_upcoming['items'], [])
+        self.assertFalse(self.events)
+        self.app.set_meta('shutdown_progress', {})
+        self.app.poll(True)
+        self.assertTrue(self.app.now['playing'])
+
+    def test_all_duplicate_snapshot_marks_order_unavailable(self):
         with patch.object(self.spotify,'call',return_value={'queue':[self.spotify.state['item']]*4}):
             self.app.refresh_upcoming()
-        self.assertEqual(len(self.app.spotify_upcoming['items']),4)
-        self.assertIn('same track repeatedly',self.app.spotify_upcoming['warning'])
+        self.assertEqual(self.app.spotify_upcoming['items'], [])
+        self.assertIn('Upcoming order is unavailable',self.app.spotify_upcoming['warning'])
 
     def test_local_resume_checks_agent_and_preserves_owned_item(self):
         self.app.local_config.update(enabled=True,device='speaker')
