@@ -187,6 +187,15 @@ class BackgroundTests(unittest.TestCase):
         self.app.action(self.sid, '/api/host/background', {'scope':'gathering', 'uri':''})
         self.assertEqual(self.app.effective_background('speaker')['uri'], CONTEXT)
 
+    def test_background_opening_skips_default_and_last_known_position(self):
+        self.app.set_meta('background_playlist_sizes', {CONTEXT.rsplit(':', 1)[-1]:3})
+        with patch('background_playback.random.randrange', return_value=0):
+            self.app.play_background({'uri':CONTEXT}, 'speaker')
+            self.app.play_background({'uri':CONTEXT}, 'speaker')
+        writes = [event[3] for event in self.events if event[:3] == ('spotify','/me/player/play','PUT')]
+        self.assertEqual(writes, [{'context_uri':CONTEXT, 'offset':{'position':1}},
+                                  {'context_uri':CONTEXT, 'offset':{'position':0}}])
+
     def test_player_defaults_preserve_legacy_and_are_independent(self):
         self.save_background()
         other = 'spotify:playlist:' + 'o'*22
@@ -295,6 +304,9 @@ class BackgroundTests(unittest.TestCase):
                 self.app.poll(True)
             self.assertTrue(self.app.enabled)
             self.spotify.state['shuffle_state'] = False
+            self.app.poll(True)
+            self.assertEqual(self.app.queue(self.sid)[0]['state'], 'waiting')
+            self.app.shuffle_disable_retry['stable_since'] -= 2
             self.app.poll(True)
             writes = [request.args[:2] for request in api.call_args_list
                       if len(request.args) > 1 and request.args[1] == 'PUT']

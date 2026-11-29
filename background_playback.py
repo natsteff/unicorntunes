@@ -1,4 +1,5 @@
 """Bounded background-context restoration and explicit playback controls."""
+import random
 import re
 import time
 from urllib.parse import urlsplit
@@ -46,9 +47,25 @@ class BackgroundPlayback:
 
     def play_background(self, selected, device):
         uri = selected['uri']
+        payload = {'context_uri':uri}
+        playlist_id = uri.rsplit(':', 1)[-1]
+        count = self.meta('background_playlist_sizes', {}).get(playlist_id)
+        previous = self.meta('background_opening', {})
+        if (uri.startswith('spotify:playlist:') and type(count) is int and 1 < count <= 100000 and
+                self.meta('player_background_shuffle', {}).get(device, True)):
+            last = previous.get(device, {}).get(uri)
+            position = random.randrange(count - 1)
+            if type(last) is int and 0 <= last < count:
+                position += position >= last
+            else:
+                position += 1  # Skip the playlist's default opener the first time.
+            payload['offset'] = {'position':position}
         try:
-            self.api.call('/me/player/play', 'PUT', {'context_uri': uri}, {'device_id': device})
+            self.api.call('/me/player/play', 'PUT', payload, {'device_id': device})
         except f.Failure as error:
+            if 'offset' in payload and error.status == 400 and not error.uncertain:
+                self.api.call('/me/player/play', 'PUT', {'context_uri':uri}, {'device_id':device})
+                return uri
             fallback = self.meta('house_background', {}).get('uri')
             if error.status != 404 or error.uncertain or not fallback or fallback == uri:
                 raise
@@ -59,6 +76,9 @@ class BackgroundPlayback:
             self.api.call('/me/player/play', 'PUT', {'context_uri': fallback}, {'device_id': device})
             self.background_message = 'Preferred background was unavailable. Using the house background playlist.'
             return fallback
+        if 'offset' in payload:
+            previous[device] = {uri:payload['offset']['position']}
+            self.set_meta('background_opening', previous)
         return uri
 
     def background_state(self):

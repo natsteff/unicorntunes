@@ -290,7 +290,17 @@ class RoomFeatures(RequestHistory):
             result = self.playlist_call('/me/playlists', {'limit': 50, 'offset': offset})
             step = 50
         enabled = {r[0] for r in self.db.execute('SELECT id FROM shared_playlists')}
-        return {'items': [dict(self.playlist_summary(x), enabled=x.get('id') in enabled) for x in result.get('items', []) if x and x.get('id')],
+        items = [dict(self.playlist_summary(x), enabled=x.get('id') in enabled)
+                 for x in result.get('items', []) if x and x.get('id')]
+        sizes = self.meta('background_playlist_sizes', {})
+        updated = dict(sizes)
+        for playlist in items:
+            size = playlist['total']
+            if type(size) is int and 0 < size <= 100000:
+                updated[playlist['id']] = size
+        if updated != sizes:
+            self.set_meta('background_playlist_sizes', dict(list(updated.items())[-500:]))
+        return {'items': items,
                 'more': bool(result.get('next')) and offset + step <= (990 if text else 100000), 'next_offset': offset + step}
 
     def playlist_tracks(self, sid, playlist_id, offset=0):

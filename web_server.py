@@ -195,6 +195,13 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
         retry = self.shuffle_disable_retry if not enabled else None
         if retry and retry['device'] != self.device:
             retry = self.shuffle_disable_retry = None
+        if retry and retry.get('device_disappeared'):
+            now = time.monotonic()
+            if now >= retry['deadline']:
+                raise f.Failure('Spotify did not confirm the selected player had stabilized. Requests are held.')
+            if now < retry.setdefault('stable_since', now) + 1:
+                self.next_poll = now + 1
+                return False
         if not enabling and (observed is enabled or (not enabled and observed is None and not (sent or retry))):
             if sent and sent[:2] == (self.device, enabled):
                 self.diagnostics.emit('background.shuffle_confirmed', enabled=enabled)
@@ -367,6 +374,8 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
             if (self.enabled and self.shuffle_disable_retry and
                     time.monotonic() < self.shuffle_disable_retry['deadline'] and
                     not (state.get('device') or {}).get('id')):
+                self.shuffle_disable_retry['device_disappeared'] = True
+                self.shuffle_disable_retry.pop('stable_since', None)
                 self.next_poll = time.monotonic() + 1
                 return
             if (self.enabled and time.monotonic() < self.startup_settle_until and
