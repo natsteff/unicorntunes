@@ -7,6 +7,7 @@ import sqlite3
 import os
 import time
 from datetime import datetime, timedelta
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 import foxtunes as f
@@ -424,6 +425,7 @@ class RoomFeatures(RequestHistory):
                 'player_background_shuffle': self.meta('player_background_shuffle', {}) if host else {},
                 'shutdown_progress': self.meta('shutdown_progress', {}) if host else {},
                 'shutdown_shortcut_configured': bool(host and self.meta('shutdown_shortcut', {})),
+                'player_shortcut_links': self.meta('player_shortcut_links', {}) if host else {},
                 'player_accents': self.meta('player_welcome_accents', {}) if host else {},
                 'headline_accent': self.meta('player_welcome_accents', {}).get(self.device, '')
                     if not use_main and custom_welcome else self.room.get('headline_accent', '') if use_main else player_name or '',
@@ -528,13 +530,38 @@ class RoomFeatures(RequestHistory):
             # Rules affect future selections too. Host can remove newly blocked waiting tracks explicitly.
             f.private_write(self.data / 'room.json', proposal)
             self.room = proposal
-        elif route in ('/api/host/player-welcome', '/api/host/player-auto-start', '/api/host/player-headline-mode', '/api/host/player-background-shuffle'):
+        elif route in ('/api/host/player-welcome', '/api/host/player-auto-start', '/api/host/player-headline-mode', '/api/host/player-background-shuffle', '/api/host/player-shortcut-links'):
             device = str(body.get('device', ''))
             if not device or (device != self.device and not any(
                 item.get('id') == device and not item.get('is_restricted')
                 for item in self.api.call('/me/player/devices').get('devices', [])
             )):
-                raise f.Failure('Choose an available player before saving its welcome heading.')
+                raise f.Failure('Choose an available player before saving its settings.')
+            if route.endswith('shortcut-links'):
+                links = {}
+                for key in ('shortcut', 'guide'):
+                    value = body.get(key, '')
+                    if not isinstance(value, str) or len(value) > 2048:
+                        raise f.Failure('Enter a valid HTTPS link.')
+                    value = value.strip()
+                    if not value:
+                        continue
+                    parsed = urlsplit(value)
+                    if (parsed.scheme != 'https' or not parsed.hostname or parsed.username is not None or
+                            '\\' in value or any(char.isspace() or ord(char) < 32 for char in value)):
+                        raise f.Failure('Enter a valid HTTPS link.')
+                    if key == 'shortcut' and (parsed.netloc != 'www.icloud.com' or
+                            not f.re.fullmatch(r'/shortcuts/[a-zA-Z0-9]+/?', parsed.path) or
+                            parsed.query or parsed.fragment):
+                        raise f.Failure('Paste the iCloud link from the shortcut’s Share menu.')
+                    links[key] = value
+                saved = self.meta('player_shortcut_links', {})
+                if links:
+                    saved[device] = links
+                else:
+                    saved.pop(device, None)
+                self.set_meta('player_shortcut_links', saved)
+                return {'ok': True}
             if route in ('/api/host/player-headline-mode', '/api/host/player-background-shuffle'):
                 enabled = body.get('enabled')
                 if type(enabled) is not bool:

@@ -143,6 +143,16 @@ function bindSettingsAutosave(form, {status, scope=()=>'', read, apply, delay=65
       </section>
       <section id="host-panel-player" class="host-panel" role="tabpanel" aria-labelledby="host-tab-player" tabindex="0" hidden>
         <div class="host-panel-heading"><h3>Player settings</h3><p><strong id="host-editing-player">No player selected</strong></p><p>Choose the player you want to configure in Playback.</p></div>
+        <div class="host-card"><h4>Apple Shortcuts</h4>
+          <form id="host-player-shortcut-links" class="host-settings-form">
+            <label for="host-shortcut-import-link">NFC End Session shortcut iCloud link</label><input id="host-shortcut-import-link" type="url" maxlength="2048">
+            <a id="host-open-shortcut-import" target="_blank" rel="noopener noreferrer" hidden>Open shared shortcut</a>
+            <p class="muted">Consider excluding the shutdown credential before sharing. If you include it, anyone with the shortcut who can reach UnicornTunes can end this player’s session. Share only with trusted people, even on a LAN.</p>
+            <label for="host-shortcut-guide-link">NFC tag setup guide link</label><input id="host-shortcut-guide-link" type="url" maxlength="2048">
+            <a id="host-open-shortcut-guide" target="_blank" rel="noopener noreferrer" hidden>Open saved NFC setup guide</a>
+            <p class="muted">Each iPhone scans the tag and links it to the imported shortcut once. <a href="https://github.com/natsteff/unicorntunes#end-session-from-apple-shortcuts" target="_blank" rel="noopener noreferrer">See illustrated setup instructions</a>.</p>
+          </form><p id="host-shortcut-links-status" role="status"></p>
+        </div>
         <div class="host-card"><h4>Default background music</h4><p id="host-default-player"></p>
         <p id="host-default-name"></p><label class="host-inline-toggle"><input id="host-background-shuffle" type="checkbox"> Shuffle background playlist</label><p id="host-background-shuffle-status" role="status"></p><button type="button" class="secondary" data-background-pick="player">Browse Spotify playlists</button><form class="host-settings-form" id="host-background-form"><label for="host-background-uri">Spotify playlist, album or artist link or URI</label><input id="host-background-uri" type="text" maxlength="200"></form><p id="host-default-status" role="status"></p></div>
         <div class="host-card"><h4>Guest welcome</h4>
@@ -336,6 +346,7 @@ function bindSettingsAutosave(form, {status, scope=()=>'', read, apply, delay=65
         $('local-bind').hidden=!!selected&&current.local_player?.device===selected;
         $('host-editing-player').textContent=name?'Editing: '+name:'No player selected';
         renderPlayerCopy(current, selected);
+        renderShortcutLinks(current, selected);
         shuffleControl.checked=shuffleAutosave.draft()?.enabled??(current.player_background_shuffle?.[selected]!==false);
         shuffleAutosave.sync();
         const currentOverride=background.override||{};
@@ -381,6 +392,26 @@ function bindSettingsAutosave(form, {status, scope=()=>'', read, apply, delay=65
             scope:()=>kind==='player'?selectedDevice():kind==='gathering'?String(state.gathering):kind,
             apply:value=>api('/api/host/background',value)});
         backgroundEditors[kind]={input,read,autosave};
+    }
+    const shortcutImport=$('host-shortcut-import-link'), shortcutGuide=$('host-shortcut-guide-link');
+    const shortcutLinkPlayer=()=>selectedDevice()||state.device||'';
+    const shortcutLinksAutosave=bindSettingsAutosave($('host-player-shortcut-links'),{
+        status:$('host-shortcut-links-status'),scope:shortcutLinkPlayer,
+        read:()=>({device:shortcutLinkPlayer(),shortcut:shortcutImport.value,guide:shortcutGuide.value}),
+        apply:value=>api('/api/host/player-shortcut-links',value)
+    });
+    function renderShortcutLinks(current, device){
+        const saved=Object.hasOwn(current.player_shortcut_links||{},device)?current.player_shortcut_links[device]:{};
+        const draft=shortcutLinksAutosave.draft()||saved;
+        for(const [key,input,link] of [['shortcut',shortcutImport,$('host-open-shortcut-import')],
+                                      ['guide',shortcutGuide,$('host-open-shortcut-guide')]]){
+            input.disabled=!device;
+            if(input.value!==(draft[key]||''))input.value=draft[key]||'';
+            link.hidden=!saved[key];
+            if(saved[key])link.href=saved[key];
+            else link.removeAttribute('href');
+        }
+        shortcutLinksAutosave.sync();
     }
     const welcome=$('host-player-welcome'), welcomeAccent=$('host-player-accent');
     const power=$('host-player-power');

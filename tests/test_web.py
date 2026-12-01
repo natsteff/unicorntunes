@@ -80,6 +80,30 @@ class WebTests(unittest.TestCase):
                 self.app.action(self.sessions[0], '/api/host/'+route, {})
         self.assertFalse(self.api.calls)
 
+    def test_player_shortcut_links_are_host_only_and_player_specific(self):
+        host, guest = self.sessions[:2]
+        self.app.sessions[host]['host'] = True
+        self.app.device = 'living-room'
+        route = '/api/host/player-shortcut-links'
+        shortcut = 'https://www.icloud.com/shortcuts/0123abc'
+        guide = 'https://example.com/nfc#setup'
+        body = {'device': 'speaker', 'shortcut': shortcut, 'guide': guide}
+        with self.assertRaises(PermissionError):
+            self.app.action(guest, route, body)
+        self.app.action(host, route, body)
+        self.app.action(host, route, {'device': 'living-room', 'guide': guide})
+        self.assertEqual(self.app.room_state(host)['player_shortcut_links'], {
+            'speaker': {'shortcut': shortcut, 'guide': guide}, 'living-room': {'guide': guide}})
+        self.assertEqual(self.app.room_state(guest)['player_shortcut_links'], {})
+        for invalid in ('https://www.icloud.com.example.com/shortcuts/abc',
+                        'https://www.icloud.com/shortcuts/abc?token=abc', 'javascript:alert(1)'):
+            with self.assertRaises(f.Failure):
+                self.app.action(host, route, dict(body, shortcut=invalid))
+        with self.assertRaises(f.Failure):
+            self.app.action(host, route, dict(body, guide='http://example.com/nfc'))
+        self.app.action(host, route, {'device': 'speaker', 'shortcut': '', 'guide': ''})
+        self.assertEqual(self.app.room_state(host)['player_shortcut_links'], {'living-room': {'guide': guide}})
+
     def test_shutdown_shortcut_http_scope_status_and_revocation(self):
         self.app.public_url = 'https://foxtunes.example'
         self.app.device = 'speaker'
