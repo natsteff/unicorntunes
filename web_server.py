@@ -848,6 +848,27 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
             self.next_poll = time.monotonic() + 30
             raise f.Failure(self.reason)
 
+    def shutdown_shortcut_player(self):
+        return [self.local_config.get(key) for key in ('device', 'host', 'user', 'port')]
+
+    def shutdown_shortcut(self, authorization, start):
+        credential = self.meta('shutdown_shortcut', {})
+        scheme, _, token = authorization.partition(' ')
+        if (scheme.lower() != 'bearer' or len(token) != 43 or not token.isascii() or
+                not secrets.compare_digest(hashlib.sha256(token.encode()).hexdigest(),
+                                           credential.get('digest', ''))):
+            raise PermissionError('Invalid End Session shortcut credential.')
+        if not self.local_config.get('enabled') or credential['player'] != self.shutdown_shortcut_player():
+            raise f.Failure('The linked player changed. Create a new shortcut credential in Host Desk.')
+        device = self.local_config['device']
+        progress = self.meta('shutdown_progress', {}).get(device, {})
+        if start and not progress:
+            self.limit('shutdown-shortcut', 3)
+            self.end_linked_session(device)
+            progress = self.meta('shutdown_progress', {}).get(device, {})
+        return {'phase': progress.get('phase', 'idle'),
+                'message': progress.get('message', 'No shutdown is being tracked for this player.')}
+
     def action(self, sid, route, body):
         observed = route in ('/api/host/start','/api/host/stop','/api/host/pause',
                             '/api/host/resume','/api/host/skip','/api/host/background',
@@ -875,6 +896,18 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
             return {'ok': True}
         if route.startswith('/api/host/') and not session['host']:
             raise PermissionError('Host access required.')
+        if route == '/api/host/shutdown-shortcut/revoke':
+            self.set_meta('shutdown_shortcut', {})
+            return {'ok': True}
+        if route == '/api/host/shutdown-shortcut/create':
+            if urlsplit(self.public_url).scheme != 'https' or not self.local_bound():
+                raise f.Failure('Configure an HTTPS public URL and select the linked Pine64 first.')
+            token = secrets.token_urlsafe(32)
+            self.set_meta('shutdown_shortcut', {
+                'digest': hashlib.sha256(token.encode()).hexdigest(),
+                'player': self.shutdown_shortcut_player(),
+            })
+            return {'url': self.public_url + '/api/shortcuts/end-session', 'token': token}
         if route == '/api/host/spotify-volume':
             device, volume = body.get('device'), body.get('volume')
             if not device or type(volume) is not int or not 0 <= volume <= 100:
@@ -1061,6 +1094,13 @@ def handler(app):
                     prefix = ('__Secure-' if self.secure_origin else 'http-') if alternate else ''
                     self.session_cookie, self.guest_cookie = prefix + 'ft_session', prefix + 'ft_guest'
                     parsed = urlsplit(self.path)
+                    if parsed.path == '/api/shortcuts/end-session':
+                        if (configured.scheme != 'https' or host != configured.netloc or scheme != 'https'
+                                or parsed.query or parsed.netloc):
+                            raise PermissionError('Use the configured HTTPS shortcut URL without query parameters.')
+                        payload = app.shutdown_shortcut(self.headers.get('Authorization', ''), start=post)
+                        self.respond(202 if post and payload['phase'] == 'waiting' else 200, payload)
+                        return
                     if not post:
                         if parsed.path == '/healthz':
                             self.respond(200, {'ok': True})

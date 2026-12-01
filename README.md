@@ -291,6 +291,15 @@ Run `dcupd` for Host Desk autosave, the editing-player label, and the startup an
 
 **End Session** stops handoff, archives pending requests, and resets the gathering after the linked Pine64 accepts a graceful shutdown. For this action, update the UnicornTunes playback helper on the Pine64 and enable the exact shutdown command. Wait until the board shuts down before switching off the amp. [Pine64 shutdown setup](SOLOIST_DEVICE_SETUP.md#enable-graceful-shutdown)
 
+### End Session from Apple Shortcuts
+
+1. With the linked Pine64 selected in Host Desk, open **Setup & troubleshooting → End Session shortcut** and create a credential. This requires a configured HTTPS public URL. Copy the URL and full Authorization header value while they are displayed.
+2. In Apple Shortcuts, create **End Garage Session**. Add **Get Contents of URL** using that URL. Set the method to **POST** and add a header named **Authorization** with the copied value. The request body can be empty.
+3. Use **Get Dictionary Value** to read `message` from the response and show it in a notification. To follow progress, while `phase` is `waiting`, wait about three seconds and use a separate **GET** action with the same URL and Authorization header. Stop polling when the phase changes or after about 90 seconds. Show the last message and check the Pine64 physically before switching off power. If a request errors or times out, check status with GET before trying another POST.
+4. In **Shortcuts → Automation**, scan a blank tag using the **NFC** trigger, select **Run Immediately**, and run **End Garage Session**. Each iPhone needs its own automation setup. A configured phone can run it without a Host Desk sign-in.
+
+The credential can only end or read shutdown status for the linked player. Keep the credential in the shortcut and out of the NFC tag, links, and shared screenshots. Use **Revoke credential** in Host Desk if a configured phone is lost. Creating a new credential replaces the previous one.
+
 ## Upgrade notes for v0.8.6
 
 Run `dcupd` for the guest greeting, search jump and quick filters, mobile Host Desk install link, and compact Host Desk Playback search and queue. Player settings now has **Use the Main headline** and **Shuffle background playlist**. Shuffle defaults on for background playlists and is turned off before dispatching guest requests. Playback reads volume levels when the session starts.

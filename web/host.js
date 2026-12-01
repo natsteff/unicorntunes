@@ -80,6 +80,7 @@ function bindSettingsAutosave(form, {status, scope=()=>'', read, apply, delay=65
     const $ = id => document.getElementById(id);
     const controls = $('controls');
     const selectedDevice=()=>$('devices').value||'';
+    let shortcutBusy=false;
     const saved = {};
     for (const id of ['room-host-tools','local-player-panel','host-playlist-tools','connection','devices','accepting','save','stop','refreshdevices','pause','skip','logout']) saved[id] = $(id);
     const spotifyLink = controls.querySelector('a[href="/api/host/spotify-login"]').parentElement;
@@ -198,6 +199,16 @@ function bindSettingsAutosave(form, {status, scope=()=>'', read, apply, delay=65
       </section>
       <section id="host-panel-setup" class="host-panel" role="tabpanel" aria-labelledby="host-tab-setup" tabindex="0" hidden>
         <div class="host-panel-heading"><h3>Setup &amp; troubleshooting</h3><p>Check Spotify authorization and diagnose playback connections.</p></div>
+        <div class="host-card"><h4>End Session shortcut</h4>
+          <p>Authorize Apple Shortcuts to archive the queue and shut down this linked Pine64. Each new credential replaces the previous one.</p>
+          <div class="buttons"><button id="host-shortcut-create" type="button" class="secondary">Create shortcut credential</button><button id="host-shortcut-revoke" type="button" class="secondary">Revoke credential</button></div>
+          <p id="host-shortcut-status" role="status"></p>
+          <div id="host-shortcut-credentials" hidden><div class="host-settings-form">
+            <p>In Shortcuts, add Get Contents of URL with method POST. Set the Authorization header to the value below. Keep it private and leave the NFC tag blank.</p>
+            <label for="host-shortcut-url">Shortcut URL</label><input id="host-shortcut-url" type="text" readonly>
+            <label for="host-shortcut-auth">Authorization header value</label><input id="host-shortcut-auth" type="text" readonly autocomplete="off">
+          </div></div>
+        </div>
         <div class="host-card"><h4 id="host-soloist-heading" tabindex="-1">Soloist updates</h4>
           <p>Check and stage the official ARM64 build on the linked Pine64. Applying an update restarts Soloist.</p>
           <div class="buttons"><button type="button" class="secondary" data-soloist-action="status">Read update status</button><button type="button" class="secondary" data-soloist-action="check">Check for update</button><button type="button" class="secondary" data-soloist-action="stage">Download and stage</button><button type="button" class="secondary" data-soloist-action="apply">Apply and restart</button></div>
@@ -281,7 +292,11 @@ function bindSettingsAutosave(form, {status, scope=()=>'', read, apply, delay=65
     $('save').setAttribute('aria-describedby','host-start-help');
     window.renderHostDesk=(current,dirty)=>{
         $('host-signed-in').hidden=!current.host;
+        if(!current.host)clearShortcutCredential();
         if(!current.host){$('host-install').hidden=true;renderVolumeControls({});select('playback');accountLoaded=false;clearTimeout(accountTimer);showAccount({status:'unavailable'});return;}
+        $('host-shortcut-revoke').disabled=shortcutBusy||!current.shutdown_shortcut_configured;
+        $('host-shortcut-create').disabled=shortcutBusy||!current.device||!current.local_player?.enabled||
+            current.local_player.device!==current.device||location.protocol!=='https:';
         if(!accountLoaded)checkAccount();
         if(typeof offerHomeScreenInstall==='function')offerHomeScreenInstall(true);
         renderVolumeControls(current);
@@ -431,6 +446,33 @@ function bindSettingsAutosave(form, {status, scope=()=>'', read, apply, delay=65
         }catch(error){if(device===selectedDevice())status.textContent=error.message;}
         finally{button.disabled=false;}
     };
+    function clearShortcutCredential(){
+        $('host-shortcut-credentials').hidden=true;
+        $('host-shortcut-url').value='';
+        $('host-shortcut-auth').value='';
+        $('host-shortcut-status').textContent='';
+    }
+    for(const action of ['create','revoke']){
+        $('host-shortcut-'+action).onclick=async()=>{
+            if(action==='create'&&state.shutdown_shortcut_configured&&
+                !confirm('Replace the credential and disconnect any shortcuts using it?'))return;
+            shortcutBusy=true;
+            $('host-shortcut-create').disabled=$('host-shortcut-revoke').disabled=true;
+            clearShortcutCredential();
+            try{
+                const result=await api('/api/host/shutdown-shortcut/'+action,{});
+                if(!state.host)return;
+                if(action==='create'){
+                    $('host-shortcut-url').value=result.url;
+                    $('host-shortcut-auth').value='Bearer '+result.token;
+                    $('host-shortcut-credentials').hidden=false;
+                }
+                $('host-shortcut-status').textContent=action==='create'?
+                    'Copy the credential now. It is shown only once.':'Shortcut credential revoked.';
+            }catch(error){$('host-shortcut-status').textContent=error.message;}
+            finally{shortcutBusy=false;await refresh();}
+        };
+    }
     let shutdownRefreshTimer;
     function renderShutdownProgress(current){
         const button=$('host-end-session'), status=$('host-end-status');

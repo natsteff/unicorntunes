@@ -362,6 +362,9 @@ class LocalPlayback:
     def end_linked_session(self, device):
         if not device or device != self.device or not self.local_bound():
             raise f.Failure('Select the active session’s linked Pine64 before ending it.')
+        progress = self.meta('shutdown_progress', {})
+        if progress.get(device, {}).get('phase') in ('waiting', 'offline'):
+            return {'shutdown_accepted': True}
         self.mark_manual_playback_stop()
         self.enabled = False
         self.idle_ready = False
@@ -377,8 +380,13 @@ class LocalPlayback:
             if 'queue was kept' not in self.error.lower():
                 self.reason = self.error = self.error.rstrip('.') + '. The queue was kept.'
             raise f.Failure(self.error) from error
+        now = time.time()
+        progress[device] = {'accepted_at':now, 'phase':'waiting', 'failures':0,
+                            'boot_id':self.meta('boot_start_status', {}).get(device, {}).get('boot_id'),
+                            'message':'Pine64 is shutting down. Wait before switching off the amp.'}
         settings = {'local_active':None, 'next_request':None, 'selection_count':0, 'background_override':{},
-                    'gathering':self.meta('gathering') + 1, 'gathering_started':time.time()}
+                    'gathering':self.meta('gathering') + 1, 'gathering_started':now,
+                    'shutdown_progress':progress}
         with self.db:
             self.db.execute("UPDATE songs SET state='removed',detail='Archived at end of session' "
                             "WHERE state IN ('waiting','sending','accepted','queued','uncertain')")
@@ -387,11 +395,6 @@ class LocalPlayback:
             self.db.executemany('INSERT OR REPLACE INTO room_meta VALUES(?,?)',
                                 [(key,json.dumps(value)) for key,value in settings.items()])
         self.local_active = self.now = None
-        progress = self.meta('shutdown_progress', {})
-        progress[device] = {'accepted_at':time.time(), 'phase':'waiting', 'failures':0,
-                            'boot_id':self.meta('boot_start_status', {}).get(device, {}).get('boot_id'),
-                            'message':'Pine64 is shutting down. Wait before switching off the amp.'}
-        self.set_meta('shutdown_progress', progress)
         self.boot_probe_due = 0
         self.reason, self.error = 'Handoff stopped by host.', ''
         self.request_playback_refresh()

@@ -423,6 +423,7 @@ class RoomFeatures(RequestHistory):
                 'player_main_headline': headline_modes if host else {},
                 'player_background_shuffle': self.meta('player_background_shuffle', {}) if host else {},
                 'shutdown_progress': self.meta('shutdown_progress', {}) if host else {},
+                'shutdown_shortcut_configured': bool(host and self.meta('shutdown_shortcut', {})),
                 'player_accents': self.meta('player_welcome_accents', {}) if host else {},
                 'headline_accent': self.meta('player_welcome_accents', {}).get(self.device, '')
                     if not use_main and custom_welcome else self.room.get('headline_accent', '') if use_main else player_name or '',

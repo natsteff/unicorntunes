@@ -1,4 +1,5 @@
 import http.cookiejar
+import http.client
 import json
 from pathlib import Path
 import tempfile
@@ -78,6 +79,85 @@ class WebTests(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 self.app.action(self.sessions[0], '/api/host/'+route, {})
         self.assertFalse(self.api.calls)
+
+    def test_shutdown_shortcut_http_scope_status_and_revocation(self):
+        self.app.public_url = 'https://foxtunes.example'
+        self.app.device = 'speaker'
+        self.app.local_config.update(enabled=True, device='speaker')
+        calls = []
+
+        def local_call(action):
+            calls.append(action)
+            return {'shutdown_accepted': True}
+
+        self.app.local.call = local_call
+        self.app.submit(self.sessions[0], A)
+        create = '/api/host/shutdown-shortcut/create'
+        with self.assertRaises(PermissionError):
+            self.app.action(self.sessions[0], create, {})
+        host = self.sessions[1]
+        self.app.sessions[host]['host'] = True
+        credential = self.app.action(host, create, {})
+        token = credential['token']
+        self.assertNotIn(token, json.dumps(self.app.meta('shutdown_shortcut')))
+        self.assertEqual(credential['url'], 'https://foxtunes.example/api/shortcuts/end-session')
+
+        server = w.make_server(self.app, port=0, allowed=['foxtunes.example'])
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+        def request(method, path='/api/shortcuts/end-session', auth=token, scheme='https'):
+            headers = {'Host': 'foxtunes.example', 'X-Forwarded-Proto': scheme}
+            if auth is not None:
+                headers['Authorization'] = 'Bearer ' + auth
+            conn = http.client.HTTPConnection('127.0.0.1', server.server_port, timeout=3)
+            try:
+                conn.request(method, path, headers=headers)
+                response = conn.getresponse()
+                self.assertIsNone(response.getheader('Set-Cookie'))
+                return response.status, json.loads(response.read())
+            finally:
+                conn.close()
+
+        self.assertEqual(request('POST', auth=None)[0], 403)
+        self.assertEqual(request('POST', scheme='http')[0], 403)
+        self.assertEqual(request('POST', path='/api/shortcuts/end-session?token=x')[0], 403)
+        self.assertEqual(request('POST', path='/api/host/end-session')[0], 403)
+        self.assertEqual(request('GET')[1]['phase'], 'idle')
+        self.app.device = 'other'
+        self.assertEqual(request('POST')[0], 409)
+        self.app.device = 'speaker'
+        self.app.local_config['host'] = 'different-player'
+        self.assertEqual(request('POST')[0], 409)
+        self.app.local_config['host'] = ''
+        self.assertEqual(calls, [])
+
+        self.app.local.call = lambda action: {'shutdown_accepted': False}
+        self.assertEqual(request('POST')[0], 409)
+        self.assertEqual([row['uri'] for row in self.app.queue('')], [A])
+        self.assertEqual(request('GET')[1]['phase'], 'idle')
+        self.app.local.call = local_call
+        gathering = self.app.meta('gathering')
+        self.assertEqual(request('POST')[0], 202)
+        self.assertEqual(request('POST')[0], 202)
+        self.assertEqual(request('GET')[1]['phase'], 'waiting')
+        self.assertEqual(calls, ['power_off'])
+        self.assertEqual(self.app.queue(''), [])
+        self.assertEqual(self.app.meta('gathering'), gathering + 1)
+        progress = self.app.meta('shutdown_progress')
+        progress['speaker']['accepted_at'] = 0
+        self.app.set_meta('shutdown_progress', progress)
+        self.app.update_shutdown_probe('speaker', {'offline': True})
+        self.assertEqual(request('GET')[1]['phase'], 'unknown')
+        self.assertEqual(request('POST')[1]['phase'], 'unknown')
+        self.assertEqual(calls, ['power_off'])
+        replacement = self.app.action(host, create, {})['token']
+        self.assertEqual(request('GET')[0], 403)
+        self.assertEqual(request('GET', auth=replacement)[1]['phase'], 'unknown')
+        self.app.action(host, '/api/host/shutdown-shortcut/revoke', {})
+        self.assertEqual(request('POST', auth=replacement)[0], 403)
 
     def test_scheduler_off_then_protected_next_only_and_no_retry(self):
         for sid, uri in zip(self.sessions, (A, B, C)):
