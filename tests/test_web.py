@@ -244,6 +244,36 @@ class WebTests(unittest.TestCase):
         self.app.poll(True)
         self.assertFalse(any(c[1] != 'GET' for c in self.api.calls))
 
+    def test_frontend_load_and_revision_bypass_playback_lock(self):
+        server = w.make_server(self.app, port=0)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        base = f'http://127.0.0.1:{server.server_address[1]}'
+        try:
+            with self.app.lock:
+                with urllib.request.urlopen(base + '/api/frontend-version', timeout=2) as response:
+                    revision = json.load(response)['revision']
+                    self.assertEqual(response.headers['Cache-Control'], 'no-store')
+                    self.assertIsNone(response.headers['Set-Cookie'])
+                for path in ('/', '/host'):
+                    with urllib.request.urlopen(base + path, timeout=2) as response:
+                        html = response.read().decode()
+                        self.assertIsNone(response.headers['Set-Cookie'])
+                    version = w.os.environ.get('UNICORNTUNES_VERSION', '0.3.0-dev')
+                    self.assertIn(f'data-revision="{revision}">v{w.escape(version)}</span>', html)
+                    self.assertNotIn('Loading version…', html)
+                with urllib.request.urlopen(base + '/app.js', timeout=2) as response:
+                    self.assertEqual(response.status, 200)
+            for path in ('/host', '/api/frontend-version'):
+                request = urllib.request.Request(base + path, headers={'Host': 'invalid.example'})
+                with self.assertRaises(urllib.error.HTTPError) as denied:
+                    urllib.request.urlopen(request, timeout=2)
+                self.assertEqual(denied.exception.code, 403)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
     def test_http_three_sessions_csrf_host_boundary_and_search_pages(self):
         server = w.make_server(self.app, port=0)
         thread = threading.Thread(target=server.serve_forever, daemon=True)

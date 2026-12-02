@@ -1,8 +1,13 @@
 /* Host-only navigation. Existing controls and handlers are retained when regrouped. */
+const pendingSettingsSaves = new Set();
 function bindSettingsAutosave(form, {status, scope=()=>'', read, apply, delay=650, controls, renderDraft, saved, rollback=false}){
     const drafts=new Map();
     const pending=new Map();
     let timer, saving=false;
+    function trackPendingSave(){
+        if(saving||pending.size)pendingSettingsSaves.add(form);
+        else pendingSettingsSaves.delete(form);
+    }
     function display(entry){
         if(entry&&scope()===entry.key)status.textContent=entry.status;
     }
@@ -11,7 +16,7 @@ function bindSettingsAutosave(form, {status, scope=()=>'', read, apply, delay=65
         if(saving||!pending.size)return;
         const entry=pending.values().next().value;
         pending.delete(entry.key);
-        if(!form.isConnected||!state.host)return;
+        if(!form.isConnected||!state.host){pending.clear();trackPendingSave();return;}
         saving=true;
         entry.status='Saving…';
         display(entry);
@@ -36,6 +41,7 @@ function bindSettingsAutosave(form, {status, scope=()=>'', read, apply, delay=65
             if(scope()!==entry.key)notify('A setting for the previous selection could not be saved.');
         }finally{
             saving=false;
+            trackPendingSave();
             if(pending.size)flush();
         }
     }
@@ -45,11 +51,13 @@ function bindSettingsAutosave(form, {status, scope=()=>'', read, apply, delay=65
         drafts.set(key,entry);
         if(entry.value===null||(value===undefined&&form.checkValidity?.()===false)){
             pending.delete(key);
+            trackPendingSave();
             entry.status='Check the highlighted fields before saving.';
             display(entry);
             return;
         }
         pending.set(key,entry);
+        trackPendingSave();
         display(entry);
         clearTimeout(timer);
         if(event?.type==='change'&&event.target.matches('select,input[type=checkbox]')||!delay)flush();
@@ -73,10 +81,9 @@ function bindSettingsAutosave(form, {status, scope=()=>'', read, apply, delay=65
         status.dataset.scope=scope();
     }, submit:value=>{queue(null,value);flush();}, flush};
 }
-(function () {
+function initializeHostDesk() {
     'use strict';
-    if (location.pathname !== '/host') return;
-    document.body.classList.add('host-mode');
+    if (window.renderHostDesk) return;
     const $ = id => document.getElementById(id);
     const controls = $('controls');
     const selectedDevice=()=>$('devices').value||'';
@@ -256,9 +263,8 @@ function bindSettingsAutosave(form, {status, scope=()=>'', read, apply, delay=65
     $('logout').textContent='Sign out of host controls';
     const management=document.createElement('section');
     management.className='host-playback-library';
-    management.append($('guest-search-section').closest('.layout'));
+    window.mountHostPlayback = layout => management.append(layout);
     $('host-panel-playback').append(management);
-    $('room-toolbar').hidden=true;
     $('host-library-browse').onclick=()=>{
         select('playback');
         $('browse-local').click();
@@ -388,7 +394,7 @@ function bindSettingsAutosave(form, {status, scope=()=>'', read, apply, delay=65
     };
     let accountTimer, accountLoading=false, accountLoaded=false;
     function showAccount(value){const label=value.status==='verified'?value.display_name:value.status==='not_connected'?'Not connected':'Unable to verify';$('host-account-summary').textContent='Spotify account: '+label;$('host-playback-account').textContent=value.status==='verified'?value.display_name:'';$('host-account-details').textContent=label+(value.verified_at?' · Verified '+new Date(value.verified_at*1000).toLocaleString():'');}
-    async function checkAccount(){if(accountLoading)return;accountLoading=true;accountLoaded=true;clearTimeout(accountTimer);$('host-account-refresh').disabled=true;try{const value=await api('/api/host/account',{});if(window.hostDeskState?.host)showAccount(value);}catch(error){showAccount({status:'unavailable'});}finally{accountLoading=false;$('host-account-refresh').disabled=false;if(window.hostDeskState?.host)accountTimer=setTimeout(checkAccount,300000);}}
+    async function checkAccount(){if(location.pathname!=='/host'){accountLoaded=false;return;}if(accountLoading)return;accountLoading=true;accountLoaded=true;clearTimeout(accountTimer);$('host-account-refresh').disabled=true;try{const value=await api('/api/host/account',{});if(window.hostDeskState?.host)showAccount(value);}catch(error){showAccount({status:'unavailable'});}finally{accountLoading=false;$('host-account-refresh').disabled=false;if(window.hostDeskState?.host)accountTimer=setTimeout(checkAccount,300000);}}
     $('host-account-refresh').onclick=checkAccount;
     $('host-diagnostics-download').onclick=async()=>{const b=$('host-diagnostics-download');b.disabled=true;try{const report=await api('/api/host/diagnostics',{});const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='unicorntunes-diagnostics.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);$('host-diagnostics-status').textContent='Report downloaded. It contains recent diagnostic events; review before sharing.';}catch(error){$('host-diagnostics-status').textContent='Unable to download diagnostics. Sign in and try again.';}finally{b.disabled=false;}};
     const backgroundEditors={};
@@ -710,4 +716,4 @@ function bindSettingsAutosave(form, {status, scope=()=>'', read, apply, delay=65
         finally{outputBusy=false;pulseSave.disabled=!outputSink;}
     };
     $('devices').addEventListener('change',()=>window.renderHostDesk(window.hostDeskState||{},true));
-}());
+}

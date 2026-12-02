@@ -3,6 +3,7 @@
 import argparse
 import base64
 import hashlib
+from html import escape
 from collections import defaultdict, deque
 from http.cookies import SimpleCookie
 import http.server
@@ -1047,8 +1048,29 @@ STATIC_TYPES = {'host.webmanifest': 'application/manifest+json', 'legacy.html': 
 
 def handler(app):
     web_root = Path(__file__).parent / 'web'
-    assets = {url.encode(): hashlib.sha256((web_root / filename).read_bytes()).hexdigest()[:12].encode()
-              for url, filename in STATIC_FILES.items() if filename.endswith(('.css', '.js'))}
+    version = os.environ.get('UNICORNTUNES_VERSION', '0.3.0-dev')
+    assets = {url: (web_root / filename).read_bytes() for url, filename in STATIC_FILES.items()}
+    fingerprint = hashlib.sha256(version.encode())
+    for url, raw in sorted(assets.items()):
+        fingerprint.update(url.encode())
+        fingerprint.update(hashlib.sha256(raw).digest())
+    frontend_revision = fingerprint.hexdigest()[:20]
+    for path in ('/', '/host', '/display'):
+        raw = assets[path]
+        for url, content in assets.items():
+            if url.endswith(('.css', '.js')):
+                revision = hashlib.sha256(content).hexdigest()[:12]
+                raw = raw.replace(f'"{url}"'.encode(), f'"{url}?v={revision}"'.encode())
+        raw = raw.replace(b'id="version"></span>',
+                          f'id="version" data-revision="{frontend_revision}">v{escape(version)}</span>'.encode(), 1)
+        if path == '/':
+            raw = raw.replace(b'<body>', b'<body class="guest-page">', 1)
+            raw = raw.replace(b'class="now"', b'class="now guest-now"', 1)
+        if path == '/host':
+            raw = raw.replace(b'content="UnicornTunes"', b'content="Host Desk"', 2)
+            raw = raw.replace(b'<title>UnicornTunes</title>', b'<title>Host Desk</title>', 1)
+            raw = raw.replace(b'href="/site.webmanifest"', b'href="/host.webmanifest"', 1)
+        assets[path] = raw
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -1073,20 +1095,28 @@ def handler(app):
 
         def handle_route(self, post=False):
             try:
-                parsed_art = urlsplit(self.path)
-                if not post and parsed_art.path.startswith('/api/local-art/'):
-                    with app.lock:
-                        if self.headers.get('Host', '') not in self.server.allowed_hosts:
-                            raise PermissionError('Unknown host.')
-                        app.limit(('local-art', self.client_address[0]), 180)
-                    mime, raw = app.local_artwork(parsed_art.path[len('/api/local-art/'):])
-                    self.respond(200 if raw else 204, raw, mime or 'application/octet-stream', cache='private, max-age=300')
-                    return
+                parsed = urlsplit(self.path)
+                host = self.headers.get('Host', '')
+                # Validate the authority before serving even public assets.
+                if host not in self.server.allowed_hosts:
+                    raise PermissionError('Unknown host.')
+                if not post:
+                    if parsed.path == '/healthz':
+                        self.respond(200, {'ok': True})
+                        return
+                    if parsed.path == '/api/frontend-version':
+                        self.respond(200, {'revision': frontend_revision})
+                        return
+                    if parsed.path in assets:
+                        self.respond(200, assets[parsed.path], STATIC_TYPES[STATIC_FILES[parsed.path]])
+                        return
+                    if parsed.path.startswith('/api/local-art/'):
+                        with app.lock:
+                            app.limit(('local-art', self.client_address[0]), 180)
+                        mime, raw = app.local_artwork(parsed.path[len('/api/local-art/'):])
+                        self.respond(200 if raw else 204, raw, mime or 'application/octet-stream', cache='private, max-age=300')
+                        return
                 with app.lock:
-                    host = self.headers.get('Host', '')
-                    # Explicit allowed authorities prevent DNS-rebinding requests to arbitrary hosts.
-                    if host not in self.server.allowed_hosts:
-                        raise PermissionError('Unknown host.')
                     primary = app.public_url or 'http://' + host
                     configured = urlsplit(primary)
                     scheme = self.headers.get('X-Forwarded-Proto', '')
@@ -1096,7 +1126,6 @@ def handler(app):
                     alternate = origin != primary
                     prefix = ('__Secure-' if self.secure_origin else 'http-') if alternate else ''
                     self.session_cookie, self.guest_cookie = prefix + 'ft_session', prefix + 'ft_guest'
-                    parsed = urlsplit(self.path)
                     if parsed.path == '/api/shortcuts/end-session':
                         if (configured.scheme != 'https' or host != configured.netloc or scheme != 'https'
                                 or parsed.query or parsed.netloc):
@@ -1105,24 +1134,6 @@ def handler(app):
                         self.respond(202 if post and payload['phase'] == 'waiting' else 200, payload)
                         return
                     if not post:
-                        if parsed.path == '/healthz':
-                            self.respond(200, {'ok': True})
-                            return
-                        if parsed.path in STATIC_FILES:
-                            name = STATIC_FILES[parsed.path]
-                            raw = (web_root / name).read_bytes()
-                            if name == 'index.html':
-                                for url, revision in assets.items():
-                                    raw = raw.replace(b'"' + url + b'"', b'"' + url + b'?v=' + revision + b'"')
-                                if parsed.path == '/':
-                                    raw = raw.replace(b'<body>', b'<body class="guest-page">', 1)
-                                    raw = raw.replace(b'class="now"', b'class="now guest-now"', 1)
-                            if parsed.path == '/host':
-                                raw = raw.replace(b'content="UnicornTunes"', b'content="Host Desk"', 2)
-                                raw = raw.replace(b'<title>UnicornTunes</title>', b'<title>Host Desk</title>', 1)
-                                raw = raw.replace(b'href="/site.webmanifest"', b'href="/host.webmanifest"', 1)
-                            self.respond(200, raw, STATIC_TYPES[name])
-                            return
                         if parsed.path == '/api/share':
                             self.respond(200, {'url': (app.public_url or 'http://' + host) + '/'})
                             return
