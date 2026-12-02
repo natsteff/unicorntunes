@@ -1134,15 +1134,19 @@ def handler(app):
                         self.respond(202 if post and payload['phase'] == 'waiting' else 200, payload)
                         return
                     if not post:
-                        if parsed.path == '/api/share':
-                            self.respond(200, {'url': (app.public_url or 'http://' + host) + '/'})
-                            return
-                        if parsed.path == '/api/share/qr.png':
-                            from guest_flyer import guest_qr
-                            app.limit(('share-qr', self.client_address[0]), 60)
-                            png = BytesIO()
-                            guest_qr(primary + '/', web_root).save(png, 'PNG')
-                            self.respond(200, png.getvalue(), 'image/png')
+                        if parsed.path in ('/api/share', '/api/share/qr.png'):
+                            page = parse_qs(parsed.query).get('page', ['guest'])[0]
+                            if page not in ('guest', 'host'):
+                                raise ValueError('Invalid QR destination.')
+                            url = primary + ('/host' if page == 'host' else '/')
+                            if parsed.path == '/api/share':
+                                self.respond(200, {'url': url})
+                            else:
+                                from guest_flyer import guest_qr
+                                app.limit(('share-qr', self.client_address[0]), 60)
+                                png = BytesIO()
+                                guest_qr(url, web_root).save(png, 'PNG')
+                                self.respond(200, png.getvalue(), 'image/png')
                             return
                         if parsed.path == '/api/favorites':
                             self.respond(200, {'items': app.favorites()})

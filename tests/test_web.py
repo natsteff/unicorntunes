@@ -1,5 +1,6 @@
 import http.cookiejar
 import http.client
+from io import BytesIO
 import json
 from pathlib import Path
 import tempfile
@@ -269,6 +270,31 @@ class WebTests(unittest.TestCase):
                 with self.assertRaises(urllib.error.HTTPError) as denied:
                     urllib.request.urlopen(request, timeout=2)
                 self.assertEqual(denied.exception.code, 403)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
+    def test_qr_share_destinations_use_configured_origin(self):
+        self.app.public_url = 'https://unicorntunes.example'
+        server = w.make_server(self.app, port=0)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        base = f'http://127.0.0.1:{server.server_address[1]}'
+        try:
+            from guest_flyer import guest_qr
+
+            for query, suffix in (('', '/'), ('?page=host', '/host')):
+                expected = self.app.public_url + suffix
+                with urllib.request.urlopen(base + '/api/share' + query, timeout=2) as response:
+                    self.assertEqual(json.load(response), {'url': expected})
+                with urllib.request.urlopen(base + '/api/share/qr.png' + query, timeout=2) as response:
+                    self.assertEqual(response.headers['Content-Type'], 'image/png')
+                    actual = response.read()
+                image = guest_qr(expected, Path(w.__file__).parent / 'web')
+                png = BytesIO()
+                image.save(png, 'PNG')
+                self.assertEqual(actual, png.getvalue())
         finally:
             server.shutdown()
             server.server_close()

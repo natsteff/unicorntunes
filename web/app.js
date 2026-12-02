@@ -315,7 +315,46 @@ for(const action of ['pause','skip'])$(action).onclick=async()=>{const command=a
 $('logout').onclick=async()=>{await api('/api/host/logout',{});devicesLoaded=false;await refresh();};
 refresh();setInterval(refresh,5000);
 
-$('show-qr').onclick=async()=>{try{const share=await api('/api/share');const url=new URL(share.url);if(!['http:','https:'].includes(url.protocol))throw Error('Invalid server URL.');$('share-url').textContent=url.href;$('share-url').href=url.href;$('qrcode').src='/api/share/qr.png';$('share-dialog').showModal();}catch(e){message(e.message);}};
+let shareGeneration=0;
+async function showShareCode(host=false){
+    const generation=++shareGeneration;
+    const status=$('share-status'), result=$('share-result');
+    const page=host?'Host Desk':'Guest Page';
+    const query=host?'?page=host':'';
+    $('share-destinations').hidden=true;
+    $('share-title').textContent='Scan to open '+page;
+    status.textContent='Loading QR code…';
+    status.hidden=false;
+    result.hidden=true;
+    try{
+        const share=await api('/api/share'+query);
+        if(generation!==shareGeneration||!$('share-dialog').open)return;
+        const url=new URL(share.url);
+        if(!['http:','https:'].includes(url.protocol))throw Error('Invalid server URL.');
+        $('share-description').textContent=host?'Host sign-in is required to manage playback.':'Search, request and vote from your phone.';
+        $('share-url').textContent=url.href;
+        $('share-url').href=url.href;
+        $('qrcode').alt='QR code for '+page;
+        $('qrcode').src='/api/share/qr.png'+query;
+        result.hidden=false;
+        status.hidden=true;
+    }catch(error){
+        if(generation===shareGeneration&&$('share-dialog').open)status.textContent=error.message;
+    }
+}
+$('show-qr').onclick=()=>{
+    ++shareGeneration;
+    $('share-title').textContent='QR Code';
+    $('share-result').hidden=true;
+    $('share-status').hidden=true;
+    $('qrcode').removeAttribute('src');
+    const choose=location.pathname==='/host';
+    $('share-destinations').hidden=!choose;
+    $('share-dialog').showModal();
+    if(!choose)showShareCode();
+};
+$('share-guest').onclick=()=>showShareCode();
+$('share-host').onclick=()=>showShareCode(true);
 $('close-share').onclick=()=>$('share-dialog').close();
 
 // Search filters are transient. Do not restore positional form values from the host configuration.

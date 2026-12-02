@@ -119,3 +119,5 @@
   .guest-page header .header-actions button{padding-inline:8px}
   .track-actions button{min-height:44px}
 }
+
+#share-destinations .buttons{justify-content:center;margin-bottom:16px}
