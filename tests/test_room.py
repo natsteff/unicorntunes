@@ -119,6 +119,18 @@ class RoomTests(unittest.TestCase):
         self.assertEqual(self.app.queue('')[0]['uri'], B)
         self.assertTrue(self.app.queue('')[0]['protected'])
 
+    def test_host_can_favorite_uncatalogued_now_playing(self):
+        background_uri = 'spotify:track:' + 'z' * 22
+        self.app.now = {'uri': background_uri, 'name': 'Background track', 'playing': True, 'progress_ms': 25}
+        guest = self.sids[1]
+        self.assertNotIn('favorite_eligible', self.app.room_state(guest)['now'])
+        self.assertTrue(self.app.room_state(self.host)['now']['favorite_eligible'])
+        with self.assertRaises(PermissionError):
+            self.app.action(guest, '/api/host/favorite', {'uri': background_uri})
+        self.app.action(self.host, '/api/host/favorite', {'uri': background_uri})
+        self.assertTrue(self.app.room_state(self.host)['now']['house_favorite'])
+        self.assertNotIn('progress_ms', self.app.favorites()[0])
+
     def test_favorite_sort_and_requests_enforce_host_rules(self):
         self.app.action(self.host, '/api/host/favorite', {'uri': A})
         self.app.action(self.host, '/api/host/favorite', {'uri': A})

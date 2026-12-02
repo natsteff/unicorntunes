@@ -504,6 +504,11 @@ class RoomFeatures(RequestHistory):
             if owner:
                 now['requested_by'] = owner[0] or SHY
         host = self.sessions.get(sid, {}).get('host')
+        if host and now:
+            from local_player import LOCAL
+            uri = now.get('uri') or ''
+            now['favorite_eligible'] = bool(f.TRACK.fullmatch(uri) or LOCAL.fullmatch(uri))
+            now['house_favorite'] = bool(self.db.execute('SELECT 1 FROM favorites WHERE uri=?', (uri,)).fetchone())
         welcomes = self.meta('player_welcomes', {})
         player_names = self.meta('player_names', {})
         player_name = player_names.get(self.device)
@@ -610,6 +615,10 @@ class RoomFeatures(RequestHistory):
                     song = self.catalog.get(uri) or self.history_track(uri)
                 else:
                     song = None
+                if not song and self.now and self.now.get('uri') == uri and (
+                        f.TRACK.fullmatch(str(uri)) or LOCAL.fullmatch(str(uri))):
+                    song = {key: value for key, value in self.now.items()
+                            if key not in ('playing', 'progress_ms', 'requested_by')}
                 if not song:
                     raise f.Failure('Search for this song first.')
                 self.db.execute('INSERT OR IGNORE INTO favorites VALUES(?,?,?)', (uri, json.dumps(song), time.time()))
