@@ -5,6 +5,16 @@ const submitted=new Set();let toastTimer;
 function notify(text){const toast=$('toast'), dialog=[...document.querySelectorAll('dialog:modal')].at(-1);(dialog||$('toast-home')).append(toast);toast.textContent=text;$('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>{$('toast').hidden=true;},6000);}
 function updateRequestButtons(){for(const b of document.querySelectorAll('[data-request-uri]')){const added=submitted.has(b.dataset.requestUri)||(state.queue||[]).some(s=>s.uri===b.dataset.requestUri)||state.now?.uri===b.dataset.requestUri;if(b.dataset.sending!=='true'){b.disabled=added;b.textContent=added?'✓ Requested':'+ Request';}}}
 function requestButton(song){const b=el('button','+ Request','secondary');b.dataset.requestUri=song.uri;b.onclick=async()=>{if(typeof prepareRequest==='function'&&!await prepareRequest())return;b.dataset.sending='true';b.disabled=true;b.textContent='Adding…';try{await api('/api/request',{uri:song.uri});submitted.add(song.uri);b.textContent='✓ Requested';notify(song.name+' added to the UnicornTunes queue.');await refresh();}catch(e){message(e.message);notify(e.message);await refresh();}finally{delete b.dataset.sending;updateRequestButtons();}};return b;}
+const protectedAction=fn=>async()=>{try{await fn();}catch(e){message(e.message);notify(e.message);}};
+function setFavoriteButtons(uri,saved){for(const b of document.querySelectorAll('[data-favorite-uri]')){if(b.dataset.favoriteUri===uri){b.disabled=saved;b.textContent=saved?'✓ In House Favorites':'Add to House Favorites';}}}
+function favoriteButton(song){const b=el('button',song.house_favorite?'✓ In House Favorites':'Add to House Favorites','secondary favorite-action');b.dataset.favoriteUri=song.uri;b.disabled=Boolean(song.house_favorite);b.onclick=protectedAction(async()=>{b.disabled=true;try{await api('/api/host/favorite',{uri:song.uri});if(state.now?.uri===song.uri)state.now.house_favorite=true;setFavoriteButtons(song.uri,true);notify('Added to House Favorites.');}catch(e){setFavoriteButtons(song.uri,false);throw e;}});return b;}
+function trackActions(song, canRequest, canFavorite){
+    if(!canFavorite)return canRequest?requestButton(song):null;
+    const actions=el('div',undefined,'track-actions');
+    if(canRequest)actions.append(requestButton(song));
+    actions.append(favoriteButton(song));
+    return actions;
+}
 function message(text){$('message').textContent=text||'';}
 window.kioskPending=0;
 async function api(path,body){

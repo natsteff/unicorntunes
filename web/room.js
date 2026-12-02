@@ -43,7 +43,6 @@ if(displayMode){
     block();
 }
 
-const protectedAction=fn=>async()=>{try{await fn();}catch(e){message(e.message);notify(e.message);}};
 let hostInstallOffered=false;
 function offerHomeScreenInstall(host=false, manual=false) {
     const dialog = $('install-dialog');
@@ -129,15 +128,6 @@ function renderGuestGreeting(){
     }
 }
 async function prepareRequest(){if(displayMode)return window.kioskSession.isReady();if(!state.profile?.named)return askName();return true;}
-function setFavoriteButtons(uri,saved){for(const b of document.querySelectorAll('[data-favorite-uri]')){if(b.dataset.favoriteUri===uri){b.disabled=saved;b.textContent=saved?'✓ In House Favorites':'Add to House Favorites';}}}
-function favoriteButton(song){const b=el('button',song.house_favorite?'✓ In House Favorites':'Add to House Favorites','secondary favorite-action');b.dataset.favoriteUri=song.uri;b.disabled=Boolean(song.house_favorite);b.onclick=protectedAction(async()=>{b.disabled=true;try{await api('/api/host/favorite',{uri:song.uri});if(state.now?.uri===song.uri)state.now.house_favorite=true;setFavoriteButtons(song.uri,true);notify('Added to House Favorites.');}catch(e){setFavoriteButtons(song.uri,false);throw e;}});return b;}
-function trackActions(song, canRequest, canFavorite){
-    if(!canFavorite)return canRequest?requestButton(song):null;
-    const actions=el('div',undefined,'track-actions');
-    if(canRequest)actions.append(requestButton(song));
-    actions.append(favoriteButton(song));
-    return actions;
-}
 async function loadFavorites(){const data=await api('/api/favorites');$('favorite-tracks').replaceChildren();for(const song of data.items){const row=el('div',undefined,'song');row.append(cover(song),info(song,true),el('span',song.plays+' plays','stats-count'),requestButton(song));if(state.host){const b=el('button','Remove favorite','secondary');b.onclick=protectedAction(async()=>{await api('/api/host/favorite',{uri:song.uri,remove:true});if(state.now?.uri===song.uri)state.now.house_favorite=false;setFavoriteButtons(song.uri,false);await loadFavorites();});row.append(b);}$('favorite-tracks').append(row);}if(!data.items.length)$('favorite-tracks').append(el('p','No House Favorites yet. The host can add them from search.','muted'));updateRequestButtons();}
 $('open-favorites').onclick=protectedAction(async()=>{$('favorites-panel').hidden=false;if(location.pathname==='/')$('guest-favorites-dialog').showModal();await loadFavorites();if(location.pathname!=='/')$('favorites-panel').scrollIntoView({behavior:'smooth',block:'start'});});
 $('close-favorites').onclick=()=>{if($('guest-favorites-dialog').open)$('guest-favorites-dialog').close();else $('favorites-panel').hidden=true;};
