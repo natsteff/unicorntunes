@@ -88,20 +88,34 @@
 #guest-search-dialog .discover{display:block;margin:0}
 #guest-favorites-dialog .room-panel{margin:0;border:0;padding:0}
 #guest-search-dialog,#guest-favorites-dialog{width:min(780px,calc(100% - 24px));max-height:calc(100dvh - 24px)}
-.header-actions .header-button{display:inline-flex;gap:.25em;align-items:center;justify-content:center;text-align:center;text-decoration:none;padding:10px 12px;border-radius:6px;font-size:12px;font-weight:600}
+.header-controls{display:flex;flex-direction:column;align-items:flex-end;min-width:0}
+.header-switch-hint{margin-top:6px;color:#c7c7c7;font-size:12px;text-align:right}
 .header-actions [hidden]{display:none}
 @media(max-width:700px){
+  header{gap:10px}
   .header-actions{flex-wrap:wrap;justify-content:flex-end;align-items:stretch}
-  .header-actions button,.header-actions .header-button{min-height:44px;white-space:normal;line-height:1.15;padding-inline:10px}
+  .header-actions button{min-height:44px;white-space:normal;line-height:1.15;padding-inline:10px}
 }
 .guest-page .layout{grid-template-columns:minmax(0,1fr)}
 
+.song:has(.track-actions){
+  display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:start;
+}
+.song:has(.track-actions) .songinfo{min-width:0;overflow-wrap:anywhere}
+.track-actions{display:grid;gap:5px;width:clamp(100px,28vw,125px)}
+.track-actions button{width:100%;padding-inline:6px;min-height:36px}
+.track-actions .favorite-action,#now .favorite-action{text-wrap:balance}
+.songinfo .stats-count{display:block}
+#now .now-track-with-favorite{
+  display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:10px;
+}
+#now .now-track-with-favorite .cover{margin:0}
+#now .now-track-with-favorite .now-track-info{display:block;min-width:0;overflow-wrap:anywhere}
+#now .now-track-with-favorite h2{margin:0}
+#now .now-track-with-favorite .favorite-action{width:clamp(100px,28vw,125px);padding-inline:6px;min-height:44px}
 @media(max-width:480px){
-  .guest-page header{gap:10px}
-  .guest-page header .brand-logo{width:clamp(96px, 33vw, 145px);height:auto}
-  .guest-page header .header-actions{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(44px,1fr);gap:6px}
-  .guest-page header .header-actions :is(#host-page-switch,#open-stats,#show-qr):not([hidden]){
-    display:block;min-width:44px;min-height:44px;padding:6px;text-align:center;
-  }
-  .guest-page header .header-actions :is(#host-page-switch,#open-stats,#show-qr) span{display:block}
+  .guest-page header .brand-logo{width:clamp(96px,33vw,145px);height:auto}
+  .guest-page header .header-actions{flex-wrap:nowrap;gap:6px}
+  .guest-page header .header-actions button{padding-inline:8px}
+  .track-actions button{min-height:44px}
 }
