@@ -6,6 +6,7 @@ import hashlib
 from collections import defaultdict, deque
 from http.cookies import SimpleCookie
 import http.server
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -867,7 +868,7 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
             self.end_linked_session(device)
             progress = self.meta('shutdown_progress', {}).get(device, {})
         return {'phase': progress.get('phase', 'idle'),
-                'message': progress.get('message', 'No shutdown is being tracked for this player.')}
+                'message': progress.get('message', 'No shutdown is being tracked for this player.').replace('Pine64', self.player_display_name(device))}
 
     def action(self, sid, route, body):
         observed = route in ('/api/host/start','/api/host/stop','/api/host/pause',
@@ -901,7 +902,7 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
             return {'ok': True}
         if route == '/api/host/shutdown-shortcut/create':
             if urlsplit(self.public_url).scheme != 'https' or not self.local_bound():
-                raise f.Failure('Configure an HTTPS public URL and select the linked Pine64 first.')
+                raise f.Failure('Configure an HTTPS public URL and select the linked Unicorn Player first.')
             token = secrets.token_urlsafe(32)
             self.set_meta('shutdown_shortcut', {
                 'digest': hashlib.sha256(token.encode()).hexdigest(),
@@ -1013,6 +1014,8 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
             from background_playback import context_uri
             device = str(body.get('device', ''))
             uri = context_uri(body.get('uri'))
+            if uri.startswith('spotify:playlist:') and not self.playlist_allowed(uri.split(':')[-1]):
+                raise f.Failure('Spotify did not confirm ownership or collaboration. Choose another playlist or change the playlist visibility setting.')
             scope = body.get('scope', 'player')
             name = str(body.get('name') or '').strip()[:200]
             if scope == 'gathering':
@@ -1059,7 +1062,7 @@ def handler(app):
             self.send_header('Cache-Control', cache)
             self.send_header('X-Content-Type-Options', 'nosniff')
             self.send_header('Referrer-Policy', 'no-referrer')
-            self.send_header('Content-Security-Policy', "default-src 'self'; img-src 'self' https://i.scdn.co https://mosaic.scdn.co https://image-cdn-ak.spotifycdn.com data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'")
+            self.send_header('Content-Security-Policy', "default-src 'self'; img-src 'self' https://i.scdn.co https://mosaic.scdn.co https://image-cdn-ak.spotifycdn.com https://image-cdn-fa.spotifycdn.com data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'")
             secure = '; Secure' if getattr(self, 'secure_origin', False) else ''
             if cookie:
                 self.send_header('Set-Cookie', self.session_cookie + '=' + cookie + '; HttpOnly; SameSite=Lax; Path=/; Max-Age=28800' + secure)
@@ -1123,14 +1126,22 @@ def handler(app):
                         if parsed.path == '/api/share':
                             self.respond(200, {'url': (app.public_url or 'http://' + host) + '/'})
                             return
+                        if parsed.path == '/api/share/qr.png':
+                            from guest_flyer import guest_qr
+                            app.limit(('share-qr', self.client_address[0]), 60)
+                            png = BytesIO()
+                            guest_qr(primary + '/', web_root).save(png, 'PNG')
+                            self.respond(200, png.getvalue(), 'image/png')
+                            return
                         if parsed.path == '/api/favorites':
                             self.respond(200, {'items': app.favorites()})
                             return
                         if parsed.path == '/api/playlists':
-                            self.respond(200, {'items': [json.loads(r[0]) for r in app.db.execute('SELECT metadata FROM shared_playlists ORDER BY created,id')]})
+                            self.respond(200, {'items': app.shared_playlists()})
                             return
                         if parsed.path not in ('/api/state', '/api/search', '/api/stats', '/api/playlist-items',
-                                '/api/host/playlists', '/api/host/devices', '/api/host/spotify-login', '/callback'):
+                                '/api/host/playlists', '/api/host/devices', '/api/host/spotify-login',
+                                '/api/host/qr-flyer.pdf', '/api/host/shared-playlists', '/callback'):
                             raise LookupError('Not found.')
                     elif self.headers.get('Origin') != origin:
                         page = '/host' if parsed.path.startswith('/api/host/') else '/'
@@ -1158,6 +1169,18 @@ def handler(app):
                     else:
                         parsed = urlsplit(self.path)
                         query = parse_qs(parsed.query)
+                        if parsed.path == '/api/host/shared-playlists':
+                            if not session['host']:
+                                raise PermissionError('Host access required.')
+                            self.respond(200, {'items': app.shared_playlists(host=True)})
+                            return
+                        if parsed.path == '/api/host/qr-flyer.pdf':
+                            from guest_flyer import guest_flyer
+                            if not session['host']:
+                                raise PermissionError('Host access required.')
+                            self.respond(200, guest_flyer(primary + '/', web_root,
+                                                          monochrome=query.get('format') == ['bw']), 'application/pdf')
+                            return
                         if parsed.path == '/api/host/spotify-login':
                             url = app.oauth_start(session)
                             self.send_response(303)

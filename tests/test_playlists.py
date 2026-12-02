@@ -18,7 +18,7 @@ class PlaylistSpotify(FakeSpotify):
         super().__init__()
         self.denied = False
         self.legacy = False
-        self.summary = {'id':P,'name':'Private test playlist','public':False,'owner':{'display_name':'Host'},'tracks':{'total':4},'external_urls':{'spotify':'https://open.spotify.com/playlist/'+P},'images':[]}
+        self.summary = {'id':P,'name':'Private test playlist','public':False,'owner':{'display_name':'Host'},'items':{'total':4},'external_urls':{'spotify':'https://open.spotify.com/playlist/'+P},'images':[]}
 
     def call(self,path,method='GET',payload=None,params=None):
         self.calls.append((path,method,params))
@@ -55,8 +55,8 @@ class PlaylistTests(unittest.TestCase):
         data=self.app.list_playlists(self.host,{'offset':['50']})
         self.assertEqual(len(data['items']),1)
         self.assertTrue(data['more'])
-        self.assertEqual(data['next_offset'],100)
-        self.assertEqual(self.api.calls[-1][2],{'limit':50,'offset':50})
+        self.assertEqual(data['next_offset'],60)
+        self.assertIn(('/me/playlists','GET',{'limit':10,'offset':50}),self.api.calls)
         self.app.list_playlists(self.host,{'q':['metal'],'offset':['10']})
         self.assertEqual(self.api.calls[-1][2],{'q':'metal','type':'playlist','limit':10,'offset':10})
         with self.assertRaises(PermissionError):self.app.list_playlists(self.guest,{})
@@ -65,6 +65,27 @@ class PlaylistTests(unittest.TestCase):
         self.app.playlist_tracks(self.host,P)
         with self.assertRaises(PermissionError):self.app.playlist_tracks(self.guest,P)
         self.assertEqual(self.app.db.execute('SELECT count(*) FROM shared_playlists').fetchone()[0],0)
+
+    def test_restriction_hides_saved_shares_without_deleting_them(self):
+        self.app.action(self.host, '/api/host/playlist', {'id':P})
+        self.api.summary.pop('items')
+        self.api.summary['collaborative'] = True
+        self.app.action(self.host, '/api/host/refresh-shared-playlists', {})
+        self.assertEqual(self.app.shared_playlists(), [])
+        self.assertTrue(self.app.shared_playlists(host=True)[0]['restricted'])
+        self.assertEqual(self.app.list_playlists(self.host, {})['items'], [])
+        with self.assertRaisesRegex(f.Failure, 'ownership or collaboration'):
+            self.app.action(self.host, '/api/host/background', {'uri':'spotify:playlist:' + P, 'scope':'house'})
+        self.app.action(self.host, '/api/host/playlist-restriction', {'enabled':False})
+        self.assertEqual(self.app.shared_playlists()[0]['id'], P)
+        self.assertEqual(self.app.list_playlists(self.host, {})['items'][0]['id'], P)
+
+    def test_live_playlist_art_refreshes_saved_share(self):
+        self.app.action(self.host, '/api/host/playlist', {'id':P})
+        self.api.summary = dict(self.api.summary, images=[{'url':'https://i.scdn.co/image/cover'}])
+        items = self.app.action(self.host, '/api/host/refresh-shared-playlists', {})['items']
+        self.assertEqual(items[0]['art'], 'https://i.scdn.co/image/cover')
+        self.assertEqual(self.app.list_playlists(self.host, {})['items'][0]['art'], items[0]['art'])
 
     def test_enable_browse_request_and_revoke(self):
         self.app.action(self.host,'/api/host/playlist',{'id':P})

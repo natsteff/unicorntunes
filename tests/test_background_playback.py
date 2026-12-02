@@ -161,7 +161,7 @@ class BackgroundTests(unittest.TestCase):
     def test_background_choice_validates_uri_and_does_not_start_audio(self):
         self.app.action(self.sid,'/api/host/background',{'uri':'https://open.spotify.com/playlist/'+'p'*22+'?si=x','device':'speaker'})
         self.assertEqual(self.app.meta('background_context')['uri'],CONTEXT)
-        self.assertFalse(self.events)
+        self.assertFalse(any(event[2] != 'GET' for event in self.events))
         for value in ('https://example.com/playlist/x','spotify:track:'+'a'*22,'https://open.spotify.com/playlist/x'):
             with self.assertRaises(f.Failure):context_uri(value)
 
@@ -169,7 +169,7 @@ class BackgroundTests(unittest.TestCase):
         self.save_background()
         override = 'spotify:playlist:' + 'g'*22
         self.app.action(self.sid, '/api/host/background', {'scope':'gathering', 'uri':override})
-        self.assertFalse(self.events)
+        self.assertFalse(any(event[2] != 'GET' for event in self.events))
         self.spotify.state.update(is_playing=False, item=None, shuffle_state=False, repeat_state='off')
         original = self.spotify.call
 

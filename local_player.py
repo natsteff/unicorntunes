@@ -102,6 +102,9 @@ class LocalPlayback:
         self.boot_probe_due = 0
         self.artist_catalog_cache = {}
 
+    def player_display_name(self, device=None):
+        return self.meta('player_names', {}).get(device or self.device) or 'Unicorn Player'
+
     def local_bound(self):
         return bool(self.local_config.get('enabled') and self.device and self.local_config.get('device')==self.device)
 
@@ -129,7 +132,7 @@ class LocalPlayback:
         self.local_error=''
         response={'count':len(cleaned)}
         try:
-            if player_status.get('agent_version',0)<6:raise f.Failure('Update the Pine64 agent to v0.7.0 before cached analysis. No old copy job was started.')
+            if player_status.get('agent_version',0)<6:raise f.Failure('Update the Unicorn Player agent to v0.7.0 before cached analysis. No old copy job was started.')
             response['loudness']=self.local.call('loudness_start',target=self.local_config.get('loudness_target',-14))
         except f.Failure as error:response['loudness_error']=str(error)
         return response
@@ -271,7 +274,7 @@ class LocalPlayback:
         try:
             devices = self.api.call('/me/player/devices').get('devices', [])
             if not any(item.get('id') == device and not item.get('is_restricted') for item in devices):
-                report('Pine64 booted. Waiting for its Soloist player to appear.')
+                report(f'{self.player_display_name(device)} booted. Waiting for its Soloist player to appear.')
                 return
             current = self.api.call('/me/player')
             actual = (current.get('device') or {}).get('id')
@@ -282,13 +285,13 @@ class LocalPlayback:
                 try:
                     local_status = self.local.call('status')
                 except f.Failure:
-                    report('Pine64 booted. Waiting for local playback to be ready.')
+                    report(f'{self.player_display_name(device)} booted. Waiting for local playback to be ready.')
                     return
                 if local_status.get('state') in ('play', 'pause'):
                     report('MPD is active outside this session. Stop it before starting Spotify.', True)
                     return
         except f.Failure:
-            report('Pine64 booted. Waiting to verify Spotify playback.')
+            report(f'{self.player_display_name(device)} booted. Waiting to verify Spotify playback.')
             return
         # Persist the decision before making a playback mutation. Never replay it after a lost response.
         report('Starting this player after power-on.', True)
@@ -311,9 +314,9 @@ class LocalPlayback:
         elif result.get('offline') and elapsed >= 5:
             current['failures'] += 1
             if current['failures'] >= 2:
-                current.update(phase='offline', message='Pine64 is offline after shutdown. Confirm it has finished shutting down before switching off the amp.')
+                current.update(phase='offline', message=f'{self.player_display_name(device)} is offline after shutdown. Confirm it has finished shutting down before switching off the amp.')
         if current['phase']=='waiting' and elapsed >= 90:
-            current.update(phase='unknown', message='Shutdown completion could not be verified. Check the Pine64 before switching off the amp.')
+            current.update(phase='unknown', message=f'Shutdown completion could not be verified. Check {self.player_display_name(device)} before switching off the amp.')
         self.set_meta('shutdown_progress', progress)
 
     def check_linked_player_boot(self):
@@ -361,7 +364,7 @@ class LocalPlayback:
 
     def end_linked_session(self, device):
         if not device or device != self.device or not self.local_bound():
-            raise f.Failure('Select the active session’s linked Pine64 before ending it.')
+            raise f.Failure('Select the active session’s linked Unicorn Player before ending it.')
         progress = self.meta('shutdown_progress', {})
         if progress.get(device, {}).get('phase') in ('waiting', 'offline'):
             return {'shutdown_accepted': True}
@@ -383,7 +386,7 @@ class LocalPlayback:
         now = time.time()
         progress[device] = {'accepted_at':now, 'phase':'waiting', 'failures':0,
                             'boot_id':self.meta('boot_start_status', {}).get(device, {}).get('boot_id'),
-                            'message':'Pine64 is shutting down. Wait before switching off the amp.'}
+                            'message':f'{self.player_display_name(device)} is shutting down. Wait before switching off the amp.'}
         settings = {'local_active':None, 'next_request':None, 'selection_count':0, 'background_override':{},
                     'gathering':self.meta('gathering') + 1, 'gathering_started':now,
                     'shutdown_progress':progress}
@@ -402,7 +405,7 @@ class LocalPlayback:
 
     def soloist_update(self, action):
         if not self.local_bound():
-            raise f.Failure('Select the linked Pine64 and save its player connection first.')
+            raise f.Failure('Select the linked Unicorn Player and save its player connection first.')
         if self.soloist_maintenance_job and self.soloist_maintenance_job.get('pending'):
             raise f.Failure('Soloist is checking or staging an update.')
         if action == 'apply':
@@ -416,7 +419,7 @@ class LocalPlayback:
             result = self.local.call('soloist_update_'+action)
         except f.Failure as error:
             if 'Unknown action' in str(error):
-                raise f.Failure('Install the updated agent on the linked Pine64 first.') from error
+                raise f.Failure('Install the updated agent on the linked Unicorn Player first.') from error
             raise
         if action == 'apply':
             try:
@@ -458,7 +461,7 @@ class LocalPlayback:
 
     def queue_soloist_update(self, action):
         if not self.local_bound():
-            raise f.Failure('Select the linked Pine64 and save its player connection first.')
+            raise f.Failure('Select the linked Unicorn Player and save its player connection first.')
         if self.soloist_maintenance_job and self.soloist_maintenance_job.get('pending'):
             raise f.Failure('Soloist is already checking or staging an update.')
         connection = self.local
@@ -469,7 +472,7 @@ class LocalPlayback:
             try:
                 result = connection.call('soloist_update_'+action)
             except f.Failure as error:
-                result = {'error': 'Install the updated agent on the linked Pine64 first.'
+                result = {'error': 'Install the updated agent on the linked Unicorn Player first.'
                           if 'Unknown action' in str(error) else str(error)}
             except Exception:
                 result = {'error':'The Soloist maintenance check failed.'}
@@ -513,7 +516,7 @@ class LocalPlayback:
         if route == '/api/host/playback-helper':
             device = body.get('device')
             if not device or not self.local_config.get('enabled') or device != self.local_config.get('device'):
-                raise f.Failure('Link this player to a Pine64 before checking its playback helper.')
+                raise f.Failure('Link this player to a Unicorn Player before checking its playback helper.')
             status = self.local.call('status')
             version = status.get('agent_version')
             ready = type(version) is int and version >= 9

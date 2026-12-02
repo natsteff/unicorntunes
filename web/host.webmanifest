@@ -2,7 +2,7 @@
   "name": "Host Desk",
   "short_name": "Host Desk",
   "start_url": "/host",
-  "scope": "/host",
+  "scope": "/",
   "display": "standalone",
   "background_color": "#000000",
   "theme_color": "#000000",

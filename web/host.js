@@ -96,7 +96,7 @@ function bindSettingsAutosave(form, {status, scope=()=>'', read, apply, delay=65
         <p><strong>Restart the same gathering.</strong> Use <strong>Stop handoff</strong> to keep music playing, or <strong>Pause playback</strong> to stop the music. Then select <strong>Start session</strong>.</p>
         <p><strong>Start a new gathering.</strong> Open <strong>Gathering → New gathering</strong> to archive waiting requests and reset gathering stats and protected turns. Return to <strong>Playback → Start session</strong>.</p>
         <button type="button" class="secondary" data-host-go="setup">Open Setup &amp; troubleshooting</button>
-        <p class="host-shutdown-callout"><strong>Whenever possible, use End Session before turning off power.</strong> Wait for the Pine64 to finish shutting down before switching off the amp.</p>
+        <p class="host-shutdown-callout"><strong>Whenever possible, use End Session before turning off power.</strong> Wait for the Unicorn Player to finish shutting down before switching off the amp.</p>
       </details>
       <div id="host-soloist-expiry" class="host-shutdown-callout" hidden><p id="host-soloist-expiry-text" role="status"></p><button type="button" class="secondary" id="host-soloist-jump">Soloist updates</button></div>
       <div class="host-overview">
@@ -123,7 +123,7 @@ function bindSettingsAutosave(form, {status, scope=()=>'', read, apply, delay=65
             <div class="host-action-row"><div id="host-pause-slot"></div><p id="host-pause-help">Pause audio and stop automatic request handoff.</p></div>
             <div class="host-action-row"><div id="host-skip-slot"></div><p>Play the next request; if none is waiting, advance Spotify.</p></div>
             <div class="host-action-row"><div id="host-stop-slot"></div><p>Stop automatic handoff. Music already playing continues.</p></div>
-            <div class="host-action-row"><button id="host-end-session" type="button" class="host-danger">End Session</button><p>Archive queued requests, reset the gathering, and shut down the linked Pine64.</p></div><p id="host-end-status" class="host-shutdown-callout" role="status"></p>
+            <div class="host-action-row"><button id="host-end-session" type="button" class="host-danger">End Session</button><p>Archive queued requests, reset the gathering, and shut down the linked Unicorn Player.</p></div><p id="host-end-status" class="host-shutdown-callout" role="status"></p>
           </div>
         </div>
         <p id="host-background-status" role="status"></p>
@@ -170,7 +170,7 @@ function bindSettingsAutosave(form, {status, scope=()=>'', read, apply, delay=65
         <div class="host-card"><h4>Power-on behavior</h4>
           <form id="host-player-power-form" class="host-settings-form">
             <label><input type="checkbox" id="host-player-power"> Start session on power-on</label>
-            <p class="muted">When its amp boots the linked Pine64, the player can start its own session once Soloist is available.</p>
+            <p class="muted">When its amp boots the linked Unicorn Player, the player can start its own session once Soloist is available.</p>
 
           </form><p id="host-player-power-save-status" role="status"></p><p id="host-player-power-status" role="status"></p>
           <button id="host-helper-check" type="button" class="secondary">Check playback helper</button>
@@ -203,14 +203,22 @@ function bindSettingsAutosave(form, {status, scope=()=>'', read, apply, delay=65
       <section id="host-panel-application" class="host-panel" role="tabpanel" aria-labelledby="host-tab-application" tabindex="0" hidden>
         <div class="host-panel-heading"><h3>UnicornTunes settings</h3><p>Set the guest page wording and stats timezone.</p></div>
         <div id="host-app-settings-slot"></div>
+        <div class="host-card"><h4>Spotify playlist visibility</h4>
+          <label class="host-inline-toggle"><input type="checkbox" id="host-restrict-playlists"> Only show owned and collaborative Spotify playlists</label>
+          <p class="muted">Followed-only playlists can have track-access errors or unreliable shuffle and background playback. Existing selections are retained.</p>
+          <p id="host-playlist-visibility-status" role="status"></p>
+        </div>
         <div class="host-card"><h4>House background playlist</h4><p>Used when the gathering and player have no background selection.</p>
         <p id="host-house-name"></p><button type="button" class="secondary" data-background-pick="house">Browse Spotify playlists</button>
         <form class="host-settings-form" id="host-house-form"><label for="host-house-uri">Spotify link or URI</label><input id="host-house-uri" type="text" maxlength="200"></form><p id="host-house-status" role="status"></p></div>
       </section>
       <section id="host-panel-setup" class="host-panel" role="tabpanel" aria-labelledby="host-tab-setup" tabindex="0" hidden>
         <div class="host-panel-heading"><h3>Setup &amp; troubleshooting</h3><p>Check Spotify authorization and diagnose playback connections.</p></div>
+        <div class="host-card"><h4>Generate QR Code Flyer</h4><p>Download a 5 × 8.5 inch portrait PDF with the guest address and QR code.</p>
+          <div class="buttons"><a href="/api/host/qr-flyer.pdf" download="unicorntunes-qr-flyer.pdf">Color PDF</a><a href="/api/host/qr-flyer.pdf?format=bw" download="unicorntunes-qr-flyer-bw.pdf">Black-and-white PDF</a></div>
+        </div>
         <div class="host-card"><h4>End Session shortcut</h4>
-          <p>Authorize Apple Shortcuts to archive the queue and shut down this linked Pine64. Each new credential replaces the previous one.</p>
+          <p>Authorize Apple Shortcuts to archive the queue and shut down this linked Unicorn Player. Each new credential replaces the previous one.</p>
           <div class="buttons"><button id="host-shortcut-create" type="button" class="secondary">Create shortcut credential</button><button id="host-shortcut-revoke" type="button" class="secondary">Revoke credential</button></div>
           <p id="host-shortcut-status" role="status"></p>
           <div id="host-shortcut-credentials" hidden><div class="host-settings-form">
@@ -220,7 +228,7 @@ function bindSettingsAutosave(form, {status, scope=()=>'', read, apply, delay=65
           </div></div>
         </div>
         <div class="host-card"><h4 id="host-soloist-heading" tabindex="-1">Soloist updates</h4>
-          <p>Check and stage the official ARM64 build on the linked Pine64. Applying an update restarts Soloist.</p>
+          <p>Check and stage the official ARM64 build on the linked Unicorn Player. Applying an update restarts Soloist.</p>
           <div class="buttons"><button type="button" class="secondary" data-soloist-action="status">Read update status</button><button type="button" class="secondary" data-soloist-action="check">Check for update</button><button type="button" class="secondary" data-soloist-action="stage">Download and stage</button><button type="button" class="secondary" data-soloist-action="apply">Apply and restart</button></div>
           <p id="host-soloist-update-status" role="status"></p>
           <form id="host-soloist-schedule" class="host-settings-form"><label><input type="checkbox" id="host-soloist-scheduled"> Apply staged updates when idle</label><label for="host-soloist-hour">Maintenance hour (0–23, UnicornTunes timezone)</label><input type="number" id="host-soloist-hour" min="0" max="23" value="3" required><label for="host-soloist-warn-days">Warn before expiry (days)</label><input type="number" id="host-soloist-warn-days" min="0" max="90" value="14" required></form>
@@ -312,6 +320,7 @@ function bindSettingsAutosave(form, {status, scope=()=>'', read, apply, delay=65
         renderVolumeControls(current);
         refreshRunningVolumes(current);
         renderShutdownProgress(current);
+        $('host-restrict-playlists').checked=current.restrict_playlists!==false;
         const expiry=current.soloist_expiry_warning;
         $('host-soloist-expiry').hidden=!expiry;
         $('host-soloist-expiry-text').textContent=expiry?
@@ -364,7 +373,10 @@ function bindSettingsAutosave(form, {status, scope=()=>'', read, apply, delay=65
         const effective=currentOverride.uri?currentOverride:playerDefault.uri?playerDefault:currentHouse;
         $('host-background-warning').hidden=!!effective.uri;
         const source=effective===currentOverride?'gathering override':effective===playerDefault?'player default':'house background playlist';
-        $('host-background-status').textContent=(current.device===selected&&(background.message||health.background_message))||
+        const restrictedBackground=current.restricted_background_playlists?.includes(effective.uri);
+        $('host-background-status').textContent=(restrictedBackground?
+            'The saved background playlist is hidden by the owned and collaborative playlist setting. The selection was kept. Choose an eligible playlist or change the setting.':null)||
+            (current.device===selected&&(background.message||health.background_message))||
             (effective.uri?'Background music uses the '+source+(effective.name?' · '+effective.name:''):'');
         $('save').disabled=starting;
         $('save').textContent=starting?'Starting…':!running?'Start session':moving?'Move session here':dirty?'Apply & restart session':'Restart session';
@@ -393,6 +405,17 @@ function bindSettingsAutosave(form, {status, scope=()=>'', read, apply, delay=65
             apply:value=>api('/api/host/background',value)});
         backgroundEditors[kind]={input,read,autosave};
     }
+    $('host-restrict-playlists').onchange=async event=>{
+        const checkbox=event.currentTarget, status=$('host-playlist-visibility-status');
+        checkbox.disabled=true;
+        try{
+            await api('/api/host/playlist-restriction',{enabled:checkbox.checked});
+            await refresh();
+            if($('host-playlist-tools').open)await loadHostPlaylists(true);
+            status.textContent='Playlist visibility saved.';
+        }catch(error){checkbox.checked=state.restrict_playlists!==false;status.textContent=error.message;}
+        finally{checkbox.disabled=false;}
+    };
     const shortcutImport=$('host-shortcut-import-link'), shortcutGuide=$('host-shortcut-guide-link');
     const shortcutLinkPlayer=()=>selectedDevice()||state.device||'';
     const shortcutLinksAutosave=bindSettingsAutosave($('host-player-shortcut-links'),{
@@ -517,7 +540,7 @@ function bindSettingsAutosave(form, {status, scope=()=>'', read, apply, delay=65
         button.classList.toggle('is-ended',!ending&&progress?.phase==='offline');
         button.setAttribute('aria-busy',String(ending));
         if(status.dataset.error!=='true'){
-            status.textContent=progress?.message||(ending?'Ending session and requesting shutdown…':'');
+            status.textContent=progress?.message?.replaceAll('Pine64',current.player_names?.[device]||'Unicorn Player')||(ending?'Ending session and requesting shutdown…':'');
         }
         if(ending&&!shutdownRefreshTimer){
             shutdownRefreshTimer=setTimeout(async()=>{
@@ -528,8 +551,8 @@ function bindSettingsAutosave(form, {status, scope=()=>'', read, apply, delay=65
     }
     $('host-end-session').onclick=async event=>{
         const button=event.currentTarget, device=selectedDevice()||state.device;
-        const name=$('devices').selectedOptions[0]?.dataset.name||state.player_names?.[device]||'the saved player';
-        if(!confirm('End the session on '+name+', archive queued requests, and shut down its Pine64?'))return;
+        const name=$('devices').selectedOptions[0]?.dataset.name||state.player_names?.[device]||'Unicorn Player';
+        if(!confirm('End the session on '+name+', archive queued requests, and shut down the player?'))return;
         const status=$('host-end-status');
         delete status.dataset.error;
         button.dataset.busy='true';
@@ -539,7 +562,7 @@ function bindSettingsAutosave(form, {status, scope=()=>'', read, apply, delay=65
         try{
             await api('/api/host/end-session',{device,confirm:true});
             submitted.clear();
-            status.textContent='Pine64 is shutting down. Wait before switching off the amp.';
+            status.textContent=name+' is shutting down. Wait before switching off the amp.';
         }catch(error){status.dataset.error='true';status.textContent=error.message;}
         finally{delete button.dataset.busy;await refresh();}
     };
@@ -553,7 +576,7 @@ function bindSettingsAutosave(form, {status, scope=()=>'', read, apply, delay=65
         const action=button.dataset.soloistAction;
         if(action==='apply'&&!confirm('Apply the staged build and restart Soloist? The session must be stopped and audio idle.'))return;
         soloistButtons.forEach(button=>{button.disabled=true;});
-        soloistStatus.textContent='Working on the linked Pine64…';
+        soloistStatus.textContent='Working on the linked Unicorn Player…';
         try{
             let result=await api('/api/host/soloist-update',{action});
             while(result.pending){

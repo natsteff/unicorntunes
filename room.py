@@ -86,6 +86,8 @@ class RoomFeatures(RequestHistory):
         self.spotify_upcoming = {'items': [], 'updated': 0, 'error': ''}
         self.upcoming_due = 0
         self.playlist_cache = {}
+        self.playlist_details_cache = {}
+        self.playlist_auth_identity = None
         # Across restarts, never infer elapsed listening from wall-clock downtime.
         self.db.execute("UPDATE plays SET outcome='unknown' WHERE outcome='observing'")
         self.db.commit()
@@ -190,6 +192,10 @@ class RoomFeatures(RequestHistory):
             if self.db.execute('SELECT 1 FROM requested_plays WHERE uri=? AND started>?', (song['uri'], time.time() - self.room['repeat_minutes'] * 60)).fetchone():
                 raise f.Failure('This song was played recently. Try another favorite.')
 
+    def history_track(self, uri):
+        row = self.db.execute('SELECT metadata FROM songs WHERE uri=? ORDER BY id DESC LIMIT 1', (uri,)).fetchone()
+        return json.loads(row[0]) if row else None
+
     def submit(self, sid, uri):
         from local_player import LOCAL
         local = bool(LOCAL.fullmatch(str(uri)))
@@ -200,7 +206,7 @@ class RoomFeatures(RequestHistory):
         if not self.accepting:
             raise f.Failure('The host has paused new requests.')
         favorite = self.db.execute('SELECT metadata FROM favorites WHERE uri=?', (uri,)).fetchone()
-        song = self.catalog.get(uri) or (json.loads(favorite[0]) if favorite else None)
+        song = self.catalog.get(uri) or (json.loads(favorite[0]) if favorite else self.history_track(uri))
         if local:
             indexed = self.db.execute('SELECT metadata FROM local_tracks WHERE uri=?', (uri,)).fetchone()
             song = json.loads(indexed[0]) if indexed else None
@@ -270,8 +276,69 @@ class RoomFeatures(RequestHistory):
             if error.status == 403 or '403' in str(error):
                 if path.endswith('/items'):
                     raise f.Failure('Spotify denied access to this playlist’s tracks. Following a playlist can make it visible in your library. To preview it or share its tracks with guests, use a playlist the connected account owns or collaborates on.') from error
-                raise f.Failure('Spotify denied playlist access. Check which account is connected and its playlist permissions.') from error
+                raise f.Failure('Spotify denied playlist access. Check which account is connected and its playlist permissions.', status=403) from error
             raise
+
+    def sync_playlist_authorization(self):
+        token_file = self.data / 'tokens.json'
+        stat = token_file.stat() if token_file.exists() else None
+        identity = (stat.st_ino, stat.st_mtime_ns) if stat else None
+        if identity != self.playlist_auth_identity:
+            self.playlist_details_cache.clear()
+            self.playlist_cache.clear()
+            self.playlist_auth_identity = identity
+
+    def playlist_details(self, playlist_id, refresh=False):
+        self.sync_playlist_authorization()
+        cached = self.playlist_details_cache.get(playlist_id)
+        if cached and not refresh and time.monotonic() < cached[0]:
+            return cached[1]
+        try:
+            item = self.playlist_call('/playlists/' + playlist_id,
+                                      {'fields': 'id,name,owner,images,external_urls,public,items(total)'})
+        except f.Failure as error:
+            if error.status not in (403, 404):
+                raise
+            item = {}
+        if len(self.playlist_details_cache) >= 300:
+            self.playlist_details_cache.clear()
+        self.playlist_details_cache[playlist_id] = (time.monotonic() + 300, item)
+        return item
+
+    def restrict_playlists(self):
+        return self.meta('restrict_playlists', True)
+
+    def playlist_allowed(self, playlist_id):
+        if not self.restrict_playlists():
+            return True
+        # Spotify's full playlist response only includes items for an owner or collaborator.
+        # The simplified library response and collaborative flag alone do not prove access.
+        item = self.playlist_details(playlist_id)
+        return isinstance(item.get('items'), dict)
+
+    def shared_playlists(self, host=False, refresh=False):
+        rows = self.db.execute('SELECT id, metadata FROM shared_playlists ORDER BY created,id').fetchall()
+        items = []
+        updates = []
+        for row in rows:
+            saved = json.loads(row['metadata'])
+            if not (refresh or self.restrict_playlists()):
+                items.append(saved)
+                continue
+            details = self.playlist_details(row['id'], refresh=refresh)
+            allowed = not self.restrict_playlists() or isinstance(details.get('items'), dict)
+            if (allowed or host) and details.get('id'):
+                summary = self.playlist_summary(details)
+                updated = dict(saved, **{key: value for key, value in summary.items() if value not in ('', None)})
+                if updated != saved:
+                    updates.append((json.dumps(updated), row['id']))
+                saved = updated
+            if allowed or host:
+                items.append(dict(saved, restricted=not allowed))
+        if updates:
+            with self.db:
+                self.db.executemany('UPDATE shared_playlists SET metadata=? WHERE id=?', updates)
+        return items
 
     def list_playlists(self, sid, query):
         if not self.sessions[sid]['host']:
@@ -288,11 +355,25 @@ class RoomFeatures(RequestHistory):
             result = self.playlist_call('/search', {'q': text, 'type': 'playlist', 'limit': 10, 'offset': offset}).get('playlists', {})
             step = 10
         else:
-            result = self.playlist_call('/me/playlists', {'limit': 50, 'offset': offset})
-            step = 50
-        enabled = {r[0] for r in self.db.execute('SELECT id FROM shared_playlists')}
-        items = [dict(self.playlist_summary(x), enabled=x.get('id') in enabled)
-                 for x in result.get('items', []) if x and x.get('id')]
+            step = 10 if self.restrict_playlists() else 50
+            result = self.playlist_call('/me/playlists', {'limit': step, 'offset': offset})
+        shared = {r['id']: json.loads(r['metadata']) for r in self.db.execute('SELECT id, metadata FROM shared_playlists')}
+        items = []
+        artwork_updates = []
+        for raw in result.get('items', []):
+            if not raw or not raw.get('id') or not self.playlist_allowed(raw['id']):
+                continue
+            item = self.playlist_summary(raw)
+            saved = shared.get(item['id'], {})
+            detail = self.playlist_summary(self.playlist_details(item['id'])) if self.restrict_playlists() else {}
+            item['art'] = detail.get('art') or item['art'] or saved.get('art', '')
+            item['total'] = detail.get('total') if detail.get('total') is not None else item['total']
+            if saved and item['art'] and saved.get('art') != item['art']:
+                artwork_updates.append((json.dumps(dict(saved, art=item['art'])), item['id']))
+            items.append(dict(item, enabled=item['id'] in shared))
+        if artwork_updates:
+            with self.db:
+                self.db.executemany('UPDATE shared_playlists SET metadata=? WHERE id=?', artwork_updates)
         sizes = self.meta('background_playlist_sizes', {})
         updated = dict(sizes)
         for playlist in items:
@@ -311,13 +392,18 @@ class RoomFeatures(RequestHistory):
         host = self.sessions[sid]['host']
         if not host and not shared:
             raise PermissionError('This playlist is not enabled for guests.')
+        if not self.playlist_allowed(playlist_id):
+            raise f.Failure('This playlist is hidden by the owned and collaborative playlist setting.')
+        self.sync_playlist_authorization()
         key = (playlist_id, offset)
         cached = self.playlist_cache.get(key)
         if cached and time.monotonic() < cached[0]:
             result = copy.deepcopy(cached[1])
         else:
             from web_server import track
-            summary = json.loads(shared[0]) if shared else self.playlist_summary(self.playlist_call('/playlists/' + playlist_id))
+            summary = json.loads(shared[0]) if shared else self.playlist_summary(self.playlist_details(playlist_id))
+            if not summary['id']:
+                raise f.Failure('Spotify did not return this playlist.')
             page = self.playlist_call('/playlists/' + playlist_id + '/items', {'limit': 50, 'offset': offset})
             items = []
             for entry in page.get('items', []):
@@ -385,6 +471,20 @@ class RoomFeatures(RequestHistory):
           SELECT s.*,count(v.guest) AS votes FROM songs s LEFT JOIN votes v ON v.song=s.id
           WHERE s.guest=? AND s.created>=? GROUP BY s.id ORDER BY s.created DESC LIMIT 100''', (self.guest_id(sid), since))]
         reactions = self.db.execute('SELECT count(*) FROM reactions r JOIN requested_plays p ON p.id=r.play WHERE p.started>=?', (since,)).fetchone()[0]
+        host = self.sessions[sid]['host']
+        saved = {row[0] for row in self.db.execute('SELECT uri FROM favorites')} if host else set()
+        from local_player import LOCAL
+        eligibility = {}
+        for song in (*recent, *top, *favorites, *crowd, *discovery, *mine):
+            uri = song.get('uri') or ''
+            if uri not in eligibility:
+                local = bool(LOCAL.fullmatch(uri))
+                indexed = local and self.db.execute('SELECT 1 FROM local_tracks WHERE uri=?', (uri,)).fetchone()
+                eligibility[uri] = bool(f.TRACK.fullmatch(uri) or indexed), local
+            eligible, local = eligibility[uri]
+            song['requestable'] = eligible and (not local or self.local_bound())
+            if host:
+                song.update(favorite_eligible=eligible, house_favorite=uri in saved)
         return {'recent': recent[:100], 'top': top, 'votes': favorites, 'crowd': crowd, 'discovery': discovery,
                 'users': sorted(users.values(), key=lambda x: (-x['plays'], -x['votes'], x['name'])),
                 'mine': mine, 'recap': {'plays': self.db.execute('SELECT count(*) FROM requested_plays WHERE started>=? AND qualified=1', (since,)).fetchone()[0],
@@ -405,7 +505,8 @@ class RoomFeatures(RequestHistory):
                 now['requested_by'] = owner[0] or SHY
         host = self.sessions.get(sid, {}).get('host')
         welcomes = self.meta('player_welcomes', {})
-        player_name = self.meta('player_names', {}).get(self.device)
+        player_names = self.meta('player_names', {})
+        player_name = player_names.get(self.device)
         headline_modes = self.meta('player_main_headline', {})
         use_main = not self.device or headline_modes.get(self.device, False)
         custom_welcome = welcomes.get(self.device, '').strip()
@@ -416,7 +517,11 @@ class RoomFeatures(RequestHistory):
         expiry_warning = expires if type(expires) in (float, int) and 0 < expires <= time.time() + warn_days * 86400 else None
         return {'welcome_headline': welcome,
                 'player_auto_start': self.meta('player_auto_start', {}) if host else {},
-                'boot_start_status': self.meta('boot_start_status', {}) if host else {},
+                'player_names': player_names if host else {},
+                'boot_start_status': {
+                    device: dict(status, message=status.get('message', '').replace('Pine64', self.player_display_name(device)))
+                    for device, status in self.meta('boot_start_status', {}).items()
+                } if host else {},
                 'soloist_expiry_warning': expiry_warning,
                 'soloist_schedule_warning': self.meta('soloist_update_schedule_message', '') if host else '',
                 'guest_library': {'device':self.device, 'name':player_name} if self.local_bound() else None,
@@ -425,6 +530,12 @@ class RoomFeatures(RequestHistory):
                 'player_background_shuffle': self.meta('player_background_shuffle', {}) if host else {},
                 'shutdown_progress': self.meta('shutdown_progress', {}) if host else {},
                 'shutdown_shortcut_configured': bool(host and self.meta('shutdown_shortcut', {})),
+                'restrict_playlists': self.restrict_playlists() if host else None,
+                'restricted_background_playlists': [
+                    'spotify:playlist:' + playlist_id
+                    for playlist_id, (expires, item) in self.playlist_details_cache.items()
+                    if expires > time.monotonic() and not isinstance(item.get('items'), dict)
+                ] if host and self.restrict_playlists() else [],
                 'player_shortcut_links': self.meta('player_shortcut_links', {}) if host else {},
                 'player_accents': self.meta('player_welcome_accents', {}) if host else {},
                 'headline_accent': self.meta('player_welcome_accents', {}).get(self.device, '')
@@ -478,12 +589,27 @@ class RoomFeatures(RequestHistory):
                 self.db.execute('INSERT OR REPLACE INTO shared_playlists VALUES(?,?,?)',
                                 (playlist_id, json.dumps(data['playlist']), time.time()))
             self.db.commit()
+        elif route == '/api/host/playlist-restriction':
+            if not isinstance(body.get('enabled'), bool):
+                raise f.Failure('Invalid playlist restriction setting.')
+            self.set_meta('restrict_playlists', body['enabled'])
+            self.playlist_details_cache.clear()
+            self.playlist_cache.clear()
+        elif route == '/api/host/refresh-shared-playlists':
+            return {'items': self.shared_playlists(host=True, refresh=True)}
         elif route == '/api/host/favorite':
             uri = body.get('uri')
             if body.get('remove'):
                 self.db.execute('DELETE FROM favorites WHERE uri=?', (uri,))
             else:
-                song = self.catalog.get(uri)
+                from local_player import LOCAL
+                if LOCAL.fullmatch(str(uri)):
+                    row = self.db.execute('SELECT metadata FROM local_tracks WHERE uri=?', (uri,)).fetchone()
+                    song = json.loads(row[0]) if row else self.catalog.get(uri)
+                elif f.TRACK.fullmatch(str(uri)):
+                    song = self.catalog.get(uri) or self.history_track(uri)
+                else:
+                    song = None
                 if not song:
                     raise f.Failure('Search for this song first.')
                 self.db.execute('INSERT OR IGNORE INTO favorites VALUES(?,?,?)', (uri, json.dumps(song), time.time()))

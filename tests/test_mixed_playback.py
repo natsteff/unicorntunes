@@ -25,6 +25,8 @@ class Spotify:
             if self.fail_search:raise f.Failure('Spotify unavailable')
             return {'tracks':{'items':[dict(self.state['item'])],'next':None}}
         if path=='/me/player/devices':return {'devices':[{'id':'speaker'}]}
+        if path.startswith('/playlists/'):
+            return {'id': path.rsplit('/', 1)[-1], 'items': {'total': 1}}
         if path.endswith('/pause'):
             if not self.fail_pause:self.state['is_playing']=False
             return {}

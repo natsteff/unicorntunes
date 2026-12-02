@@ -109,7 +109,7 @@ def execute(mpd,request):
                                  '--unit=unicorntunes-poweroff', '/usr/bin/systemctl', 'poweroff', '--no-wall'],
                                 capture_output=True, timeout=5)
         if result.returncode:
-            raise ValueError('Graceful shutdown is not enabled. Follow the Pine64 setup instructions.')
+            raise ValueError('Graceful shutdown is not enabled. Follow the Unicorn Player setup instructions.')
         return {'shutdown_accepted':True}
     if action == 'boot_status':
         boot_id = Path('/proc/sys/kernel/random/boot_id').read_text().strip()

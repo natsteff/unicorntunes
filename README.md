@@ -291,6 +291,10 @@ Run `dcupd` for Host Desk autosave, the editing-player label, and the startup an
 
 **End Session** stops handoff, archives pending requests, and resets the gathering after the linked Pine64 accepts a graceful shutdown. For this action, update the UnicornTunes playback helper on the Pine64 and enable the exact shutdown command. Wait until the board shuts down before switching off the amp. [Pine64 shutdown setup](SOLOIST_DEVICE_SETUP.md#enable-graceful-shutdown)
 
+### Share the guest page
+
+Use **QR Code** in the header to show the guest address. In Host Desk, open **Setup & troubleshooting → Generate QR Code Flyer** to download a color or black-and-white PDF. Print at actual size on a larger sheet and trim to **5 inches wide by 8.5 inches tall**. Both PDFs include the configured guest URL and brief instructions.
+
 ### End Session from Apple Shortcuts
 
 1. With the linked Pine64 selected in Host Desk, open **Setup & troubleshooting → End Session shortcut** and create a credential. This requires a configured HTTPS public URL. Copy the URL and full Authorization header value while they are displayed.

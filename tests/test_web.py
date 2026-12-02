@@ -104,6 +104,21 @@ class WebTests(unittest.TestCase):
         self.app.action(host, route, {'device': 'speaker', 'shortcut': '', 'guide': ''})
         self.assertEqual(self.app.room_state(host)['player_shortcut_links'], {'living-room': {'guide': guide}})
 
+    def test_room_stats_track_can_be_requested_and_favorited_after_catalog_clear(self):
+        host, guest = self.sessions[:2]
+        self.app.sessions[host]['host'] = True
+        self.app.submit(guest, A)
+        self.app.db.execute("UPDATE songs SET state='past' WHERE uri=?", (A,))
+        self.app.catalog.clear()
+        self.assertTrue(self.app.stats('all', guest)['mine'][0]['requestable'])
+        self.assertNotIn('favorite_eligible', self.app.stats('all', guest)['mine'][0])
+        with self.assertRaises(PermissionError):
+            self.app.action(guest, '/api/host/favorite', {'uri': A})
+        self.app.action(host, '/api/host/favorite', {'uri': A})
+        self.app.db.execute('DELETE FROM favorites WHERE uri=?', (A,))
+        self.app.submit(guest, A)
+        self.assertEqual(self.app.queue(guest)[0]['uri'], A)
+
     def test_shutdown_shortcut_http_scope_status_and_revocation(self):
         self.app.public_url = 'https://foxtunes.example'
         self.app.device = 'speaker'
