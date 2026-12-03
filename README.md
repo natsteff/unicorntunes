@@ -72,6 +72,8 @@ Waiting requests take priority over background music. Once the last request ends
 
 **Stop handoff** leaves current music playing. **Pause playback** also pauses the audio. **Resume playback** resumes audio. Use **Start session** to enable automatic request handoff again. **End Session** archives queued requests, resets the gathering, and shuts down a supported linked player. See [graceful shutdown setup](SOLOIST_DEVICE_SETUP.md#enable-graceful-shutdown) and [Apple Shortcuts and NFC](SOLOIST_DEVICE_SETUP.md#end-session-from-apple-shortcuts). Supported linked players can also [start a session after power-on](SOLOIST_DEVICE_SETUP.md#start-a-session-on-power-on).
 
+**Player Alias Name** shows the name reported by Spotify Connect until you save a custom name. The alias appears in UnicornTunes, including the default guest welcome. Save a blank field to return to the reported name.
+
 ### Reuse a gathering setup
 
 Choose **Gathering Setup → New gathering profile** to save a recurring event such as Girls Night or Bourbon Night. A profile stores background music, fair queue, content and duration rules, repeat cooldown, and the guest theme and suggested searches. Leave its background blank to use the selected player’s usual choice. Profiles stay available until you delete them. Editing or deleting a profile leaves the active gathering and past Room stats intact.
@@ -93,7 +95,7 @@ Power-on auto-start and **Start session** work without a profile selection. Use 
 - Browse **House Favorites**, enabled **Playlists**, or **Browse Local Files** when an indexed local library is linked. Keep browsing while requesting tracks, then close the dialog to return to Now Playing and the queue.
 - Choose a guest name, request songs, and vote on waiting requests. Your request starts with your vote. Guests can also **Like this song** during playback.
 - Open **Room stats** for recent history, top tracks, trends, and a shareable recap. Eligible tracks can be requested from the stats. Signed-in hosts can add House Favorites from stats, Now Playing, search, local browsing, and playlists.
-- Expand **See upcoming background tracks** for Spotify's preview when it is available. The request queue shows guest requests separately.
+- When a gathering has a theme, suggested searches, or request restrictions, **Gathering Details** shows the shortcuts and active rules. Expand **See upcoming background tracks** for Spotify's preview when it is available. The request queue shows guest requests separately.
 
 In fair mode, your first request per gathering gets a protected turn, every third selection goes to the oldest waiting request, and the selected next request is locked. **New gathering** resets event fairness and Tonight stats while preserving history. See [Room features](ROOM_FEATURES.md) for queue, guest identity, and play-count details.
 

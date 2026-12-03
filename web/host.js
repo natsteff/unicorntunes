@@ -138,11 +138,11 @@ function initializeHostDesk() {
         </div>
         <p id="host-background-status" role="status"></p>
         <div id="host-background-warning" class="host-card" hidden><p>No background music selected for this configuration. Choose a playlist to keep music playing after requests run out.</p><button type="button" class="secondary" data-background-pick="player">Choose a playlist</button></div>
-        <div class="host-help-links"><button type="button" class="secondary" data-host-volume>Volume controls</button><button type="button" class="secondary" data-host-go="player">Player settings</button><button type="button" class="secondary" data-host-go="setup">Player setup &amp; connection help</button></div>
-        <details class="host-card">
+        <div class="host-help-links" id="host-playback-shortcuts"><button type="button" class="secondary" data-host-volume>Volume controls</button><button type="button" class="secondary" data-host-go="player">Player settings</button><button type="button" class="secondary" data-host-go="setup">Player setup &amp; connection help</button></div>
+        <details class="host-card" id="host-current-gathering-settings">
           <summary>Current gathering settings</summary>
         <div class="host-card"><h4>Background music for this gathering</h4><p>Overrides the selected player’s default until you restore it or start a new gathering.</p>
-        <p id="host-gathering-background-name"></p><button type="button" class="secondary" data-background-pick="gathering">Browse Spotify playlists</button><form class="host-settings-form" id="host-gathering-background"><label for="host-override-uri">Spotify link or URI</label><input id="host-override-uri" type="text" maxlength="200"><button id="host-restore-background" type="button" class="secondary">Restore player default</button></form><p id="host-gathering-background-status" role="status"></p></div>
+        <button type="button" class="secondary" data-background-pick="gathering">Browse Spotify playlists</button><form class="host-settings-form" id="host-gathering-background"><label for="host-override-uri">Spotify link or URI</label><input id="host-override-uri" type="text" maxlength="200" aria-describedby="host-gathering-background-name"><p id="host-gathering-background-name" class="background-selection"></p><button id="host-restore-background" type="button" class="secondary">Restore player default</button></form><p id="host-gathering-background-status" role="status"></p></div>
         <div id="host-room-slot"></div>
         </details>
       </section>
@@ -414,7 +414,9 @@ function initializeHostDesk() {
         }
         const playerDefault=background.defaults?.[selected]||{};
         $('host-default-name').textContent=playerDefault.name||'';
-        $('host-gathering-background-name').textContent=currentOverride.name||'';
+        const overrideInput=backgroundEditors.gathering.input.value;
+        $('host-gathering-background-name').textContent=backgroundSelectionLabel(overrideInput,
+            overrideInput===currentOverride.uri?currentOverride.name:'');
         $('host-house-name').textContent=currentHouse.name||'';
         $('host-default-player').textContent=$('devices').selectedOptions[0]?.dataset.name||'Select a player in Playback.';
         const effective=currentOverride.uri?currentOverride:playerDefault.uri?playerDefault:currentHouse;
@@ -481,6 +483,15 @@ function initializeHostDesk() {
         if(!list.childElementCount)list.append(el('p','No saved gathering profiles.','muted'));
     }
 
+    function backgroundSelectionLabel(uri,name){
+        const selection=uri.trim();
+        if(!selection)return 'Uses the player default or house fallback.';
+        const type=selection.match(/^(?:spotify:|https:\/\/open\.spotify\.com\/)(playlist|album|artist)[:/]/)?.[1];
+        if(!type)return '';
+        const typeName=type[0].toUpperCase()+type.slice(1);
+        return name?'Selected '+typeName+' Name: '+name:'Spotify '+type+' link selected.';
+    }
+
     function openProfile(id=''){
         const profile=state.gathering_profiles?.[id];
         profileOpenControl=document.activeElement;
@@ -493,11 +504,11 @@ function initializeHostDesk() {
         name.maxLength=100;
         const background=el('fieldset',undefined,'profile-background');
         background.append(el('legend','Background music'));
-        const selected=el('p',undefined,'muted');
+        const selected=el('p',undefined,'background-selection');
+        selected.id='host-profile-selection';
         selected.setAttribute('aria-live','polite');
         function describeBackground(){
-            selected.textContent=profileBackgroundName
-                ||(uri.value.trim()?'Use the link below.':'Use the player default or house fallback.');
+            selected.textContent=backgroundSelectionLabel(uri.value,profileBackgroundName);
             clear.disabled=!uri.value.trim();
         }
         const actions=el('div',undefined,'buttons');
@@ -505,13 +516,13 @@ function initializeHostDesk() {
         const clear=el('button','Use player default','secondary');
         browse.type=clear.type='button';
         actions.append(browse,clear);
-        background.append(selected,actions);
+        background.append(actions);
         const uri=field(background,'Spotify link or URI','host-profile-uri','text',profile?.uri||'');
         uri.maxLength=200;
         const hint=el('small','Paste a Spotify playlist, album, or artist link, or choose a playlist above.','muted');
         hint.id='host-profile-uri-help';
-        uri.setAttribute('aria-describedby',hint.id);
-        uri.parentElement.append(hint);
+        uri.setAttribute('aria-describedby',selected.id+' '+hint.id);
+        background.append(selected,hint);
         uri.oninput=()=>{
             profileBackgroundName='';
             describeBackground();

@@ -76,3 +76,13 @@
 .profile-background .buttons{margin:0 0 10px}
 .profile-background label{display:block}
 .profile-background input{width:100%}
+
+#host-gathering-profiles{display:grid;gap:8px;margin-top:12px}
+#host-gathering-profiles p{margin:0}
+#host-playback-shortcuts{margin-block:12px 18px}
+#host-current-gathering-settings>summary{margin-bottom:0}
+#host-current-gathering-settings[open]>summary{margin-bottom:14px}
+#host-current-gathering-settings #host-room-config-panel{margin-block:14px 0}
+#host .background-selection{margin:0;color:#f2f2f2;font-size:14px;font-weight:600;overflow-wrap:anywhere}
+#host .background-selection:empty{display:none}
+.profile-background .background-selection{margin:4px 0 6px}
