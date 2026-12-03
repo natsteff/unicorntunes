@@ -467,11 +467,11 @@ class LocalPlayback:
                 self.api.call('/me/player/pause', 'PUT', params={'device_id': device})
                 state = self.api.call('/me/player')
                 if state.get('is_playing') and (state.get('device') or {}).get('id') in (None, device):
-                    warnings.append('Spotify did not confirm the pause. Check the player directly.')
+                    warnings.append('The session ended, but Spotify did not confirm that playback stopped. Check the player for audio.')
             elif not (state.get('device') or {}).get('id'):
                 warnings.append('Spotify did not report an active player. Check the device if music continues.')
         except f.Failure:
-            warnings.append('Spotify did not confirm the pause. Check the player directly.')
+            warnings.append('The session ended, but Spotify did not confirm that playback stopped. Check the player for audio.')
         # A startup may have targeted a new device that was never committed as the saved player.
         return self.finish_session_end(device, progress, warning=' '.join(warnings))
 

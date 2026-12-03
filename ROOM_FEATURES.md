@@ -4,7 +4,7 @@
 
 Phones remember a private guest identity for a year using an HttpOnly, SameSite cookie; the database stores a hash of its random token. Host authorization remains a separate, expiring session and is never restored by a guest cookie. Clearing cookies or using another device creates another identity. Display names are not authentication, and anonymous guests cannot be made cheat-proof without accounts.
 
-The guest page asks for a name once. Skipping uses the literal `<Shy guy - name not provided>`. Requests and additional votes retain the name used when submitted. Changing your name affects future attribution. Your requests are highlighted and labelled in the shared queue. The requester contributes the initial vote and cannot vote twice. Existing requests receive their initial vote during migration; legacy names remain unknown.
+The guest page asks for a name once. Skipping uses the literal `<Shy guy - name not provided>`. Unnamed host requests show `HOST - name not provided`. Requests and additional votes retain the name used when submitted. Changing your name affects future attribution. Your requests are highlighted and labelled in the shared queue. The requester contributes the initial vote and cannot vote twice. Existing requests receive their initial vote during migration; legacy names remain unknown.
 
 `/display` is a touch-oriented shared tablet view. It keeps a join QR visible and asks for a fresh guest name before each request/reaction so one visitor does not silently inherit another visitor's identity. For recurring personal identity and voting, guests should scan the QR and use their own phones. Switching guests does not sign a host out: sign out before leaving a shared tablet unattended.
 
@@ -24,7 +24,7 @@ Save named profiles in **Gathering Setup**, then choose one under **Playback →
 
 A profile holds the background context, fair-queue and request rules, and guest theme and search shortcuts. The active gathering uses a copy. Editing or deleting the saved profile leaves the active copy and play history intact. **Use everyday settings** applies ordinary rules and preserves waiting requests and current Tonight stats. **Continue current gathering** resumes the active profile. Player blocklists apply across gatherings, with existing room-wide entries inherited until the player has its own saved lists.
 
-Use **Playback → End Session** to close a running or stopped gathering. It archives outstanding requests, resets the gathering and protected turns, and preserves history. On a standard Spotify Connect player it pauses the current session’s device. If Spotify cannot confirm the pause, the gathering still ends and Host Desk shows a warning. Linked players with a supported helper shut down gracefully.
+Use **Playback → End Session** to close a running or stopped gathering. It clears remaining requests, resets the gathering and protected turns, and preserves history. On a standard Spotify Connect player it stops playback on the current session’s device. If Spotify cannot confirm playback stopped, the gathering still ends and Host Desk shows a warning. Linked players with a supported helper shut down gracefully.
 
 ## Host configuration
 

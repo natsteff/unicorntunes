@@ -133,7 +133,7 @@ function initializeHostDesk() {
             <div class="host-action-row"><div id="host-pause-slot"></div><p id="host-pause-help">Pause audio and stop automatic request handoff.</p></div>
             <div class="host-action-row"><div id="host-skip-slot"></div><p>Play the next request; if none is waiting, advance Spotify.</p></div>
             <div class="host-action-row"><div id="host-stop-slot"></div><p>Stop automatic handoff. Music already playing continues.</p></div>
-            <div class="host-action-row"><button id="host-end-session" type="button" class="host-danger">End Session</button><p id="host-end-help">Archive queued requests and reset the gathering.</p></div><p id="host-end-status" class="host-shutdown-callout" role="status"></p>
+            <div class="host-action-row"><button id="host-end-session" type="button" class="host-danger">End Session</button><p id="host-end-help">Clear remaining requests and reset the gathering.</p></div><p id="host-end-status" class="host-shutdown-callout" role="status"></p>
           </div>
         </div>
         <p id="host-background-status" role="status"></p>
@@ -273,8 +273,9 @@ function initializeHostDesk() {
           </div></div>
         </div>
         <div class="host-card"><h4 id="host-soloist-heading" tabindex="-1">Soloist updates</h4>
-          <p>Check and stage the official ARM64 build on the linked Unicorn Player. Applying an update restarts Soloist.</p>
+          <p>Check for an official ARM64 build and download it to the linked player. The optional weekly timer on the player checks and stages a newer build when the installed build is within 30 days of expiry. Without the timer, use the buttons below.</p>
           <div class="buttons"><button type="button" class="secondary" data-soloist-action="status">Read update status</button><button type="button" class="secondary" data-soloist-action="check">Check for update</button><button type="button" class="secondary" data-soloist-action="stage">Download and stage</button><button type="button" class="secondary" data-soloist-action="apply">Apply and restart</button></div>
+          <p class="muted">Install a staged build with Apply and restart, or enable installation during the maintenance hour when playback can be confirmed idle. If the timer fails or no newer build is available, check update status. The expiry warning checks the installed build when a session starts, even when a replacement is staged.</p>
           <p id="host-soloist-update-status" role="status"></p>
           <form id="host-soloist-schedule" class="host-settings-form"><label><input type="checkbox" id="host-soloist-scheduled"> Apply staged updates when idle</label><label for="host-soloist-hour">Maintenance hour (0–23, UnicornTunes timezone)</label><input type="number" id="host-soloist-hour" min="0" max="23" value="3" required><label for="host-soloist-warn-days">Warn before expiry (days)</label><input type="number" id="host-soloist-warn-days" min="0" max="90" value="14" required></form>
         </div>
@@ -785,8 +786,8 @@ function initializeHostDesk() {
         button.classList.toggle('is-ended',complete);
         button.setAttribute('aria-busy',String(ending));
         $('host-end-help').textContent=linked?
-            'Archive queued requests and reset the gathering. Linked players shut down if their helper supports it.':
-            'Pause playback, archive queued requests, and reset the gathering. The player stays on.';
+            'Clear remaining requests and reset the gathering. Linked players shut down if their helper supports it.':
+            'Stop playback, clear remaining requests, and reset the gathering. The player stays on.';
         if(status.dataset.error!=='true'){
             status.textContent=progress?.message?.replaceAll('Pine64',current.player_names?.[device]||'Unicorn Player')
                 ||(busy?'Ending session…':ended?recorded.message||'Session ended.':'');
@@ -804,8 +805,8 @@ function initializeHostDesk() {
         const option=Array.from($('devices').options).find(item=>item.value===device);
         const name=option?.dataset.name||state.player_names?.[device]||'the current player';
         const linked=state.local_player?.enabled&&state.local_player.device===device;
-        const action=linked?'shut down the player if its helper supports it':'pause playback';
-        if(!confirm('End the session on '+name+', archive queued requests, reset the gathering, and '+action+'?'))return;
+        const action=linked?'shut down the player if its helper supports it':'stop playback';
+        if(!confirm('End the session on '+name+', clear remaining requests, reset the gathering, and '+action+'?'))return;
         const status=$('host-end-status');
         delete status.dataset.error;
         button.dataset.busy='true';

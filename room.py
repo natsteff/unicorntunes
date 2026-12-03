@@ -336,9 +336,10 @@ class RoomFeatures(RequestHistory):
         gathering = self.meta('gathering')
         first = not self.db.execute("SELECT 1 FROM songs WHERE guest=? AND gathering=? AND state!='removed'", (guest, gathering)).fetchone()
         name = self.guest_name(guest)
+        requester = 'HOST - name not provided' if name == SHY and self.sessions.get(sid, {}).get('host') else name
         with self.db:
             row = self.db.execute('INSERT INTO songs(guest,uri,metadata,created,requested_by,gathering,guaranteed) VALUES(?,?,?,?,?,?,?)',
-                                  (guest, uri, json.dumps(song), time.time(), name, gathering, first))
+                                  (guest, uri, json.dumps(song), time.time(), requester, gathering, first))
             self.db.execute('INSERT INTO votes(song,guest,voter_name,created) VALUES(?,?,?,?)', (row.lastrowid, guest, name, time.time()))
         self.reserve_next()
         self.next_poll = 0
