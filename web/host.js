@@ -168,6 +168,15 @@ function initializeHostDesk() {
       </section>
       <section id="host-panel-player" class="host-panel" role="tabpanel" aria-labelledby="host-tab-player" tabindex="0" hidden>
         <div class="host-panel-heading"><h3>Player settings</h3><p><strong id="host-editing-player">No player selected</strong></p><p>Choose the player you want to configure in Playback.</p></div>
+        <div class="host-card">
+          <form id="host-player-alias-form" class="host-settings-form">
+            <label for="host-player-alias">Player Alias Name</label>
+            <input id="host-player-alias" type="text" maxlength="100" aria-describedby="host-player-alias-help">
+            <p id="host-player-alias-help" class="muted">Use a friendly name in UnicornTunes. Save a blank value to restore the Spotify Connect name.</p>
+            <button type="submit" class="secondary">Save player name</button>
+            <p id="host-player-alias-status" role="status"></p>
+          </form>
+        </div>
         <div class="host-card"><h4>Request blocklists</h4>
           <form id="host-player-blocklists" class="host-settings-form">
             <label for="host-blocked-tracks">Blocked tracks (one per line)</label>
@@ -352,6 +361,7 @@ function initializeHostDesk() {
             current.local_player.device!==current.device||location.protocol!=='https:';
         if(!accountLoaded)checkAccount();
         if(typeof offerHomeScreenInstall==='function')offerHomeScreenInstall(true);
+        renderPlayerAliases(current);
         renderVolumeControls(current);
         refreshRunningVolumes(current);
         renderShutdownProgress(current);
@@ -373,7 +383,7 @@ function initializeHostDesk() {
         $('host-state').closest('.host-overview').classList.toggle('has-warning',warning);
         $('host-now').textContent=current.now?(current.now.playing?'Playing: ':'Paused: ')+current.now.name+(current.now.artists?' · '+current.now.artists:''): 'No current track reported.';
         const options=Array.from($('devices').options);
-        $('host-current-player').textContent=options.find(option=>option.value===current.device)?.textContent|| (current.device?'Saved player · refresh to check availability':'No player selected');
+        $('host-current-player').textContent=options.find(option=>option.value===current.device)?.textContent|| (current.device?(current.player_names?.[current.device]||'Saved player')+' · refresh to check availability':'No player selected');
         $('host-request-state').textContent=current.accepting?'Guest requests open':'Guest requests paused';
         const next=current.error||health.reason||(health.stale?'Playback status is stale. Open Setup & troubleshooting to check player health.':!current.spotify_connected?'Connect Spotify in Setup & troubleshooting.':running?(health.idle?'Ready for the next request.':'Use Pause, Next track or Stop handoff below. No restart needed for each song.'):'Choose a player, then Start session. Any music already playing may continue.');
         $('host-next-step').textContent=next;
@@ -539,6 +549,48 @@ function initializeHostDesk() {
         }catch(error){$('host-profile-status').textContent=error.message;}
         finally{submit.disabled=false;}
     };
+    const aliasField=$('host-player-alias'), aliasStatus=$('host-player-alias-status');
+    const aliasForm=$('host-player-alias-form'), aliasSave=aliasForm.querySelector('[type="submit"]');
+    let aliasDevice='', aliasDirty=false, aliasSaving=false;
+    function renderPlayerAliases(current){
+        for(const option of $('devices').options){
+            const reported=option.dataset.reportedName;
+            if(!reported)continue;
+            const name=current.player_aliases?.[option.value]||reported;
+            option.dataset.name=name;
+            option.textContent=name+(option.dataset.active==='true'?' · active':'');
+        }
+        const option=$('devices').selectedOptions[0], device=option?.value||'';
+        if(device!==aliasDevice){
+            aliasDevice=device;
+            aliasDirty=false;
+            aliasStatus.textContent='';
+        }
+        if(!aliasDirty)aliasField.value=option?.dataset.name||'';
+        aliasField.disabled=aliasSave.disabled=!device||aliasSaving;
+    }
+    aliasField.oninput=()=>{aliasDirty=true;aliasStatus.textContent='';};
+    aliasForm.onsubmit=async event=>{
+        event.preventDefault();
+        const device=aliasDevice;
+        if(!device||aliasSaving)return;
+        aliasSaving=aliasSave.disabled=aliasField.disabled=true;
+        try{
+            const result=await api('/api/host/player-alias',{device,name:aliasField.value});
+            if(device===aliasDevice){
+                aliasField.value=result.name;
+                aliasDirty=false;
+                aliasStatus.textContent='Saved.';
+            }
+            await refresh();
+        }catch(error){
+            if(device===aliasDevice)aliasStatus.textContent=error.message;
+        }finally{
+            aliasSaving=false;
+            renderPlayerAliases(state);
+        }
+    };
+
     const blockedTracks=$('host-blocked-tracks'), blockedArtists=$('host-blocked-artists');
     const blocklistStatus=$('host-blocklists-status');
     const blocklistEditor=bindSettingsAutosave($('host-player-blocklists'),{

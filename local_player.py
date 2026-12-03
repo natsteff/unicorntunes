@@ -103,7 +103,9 @@ class LocalPlayback:
         self.artist_catalog_cache = {}
 
     def player_display_name(self, device=None):
-        return self.meta('player_names', {}).get(device or self.device) or 'Unicorn Player'
+        device = self.device if device is None else device
+        return (self.meta('player_aliases', {}).get(device) or
+                self.meta('player_names', {}).get(device) or 'Unicorn Player')
 
     def local_bound(self):
         return bool(self.local_config.get('enabled') and self.device and self.local_config.get('device')==self.device)

@@ -66,7 +66,7 @@ Waiting requests take priority over background music. Once the last request ends
 | **Playback** | Select or move the session, accept guest requests, see playback status, change the current gathering’s settings, and use **Next track**, **Stop handoff**, **Pause playback**, or **End Session**. |
 | **Music library** | Preview Spotify playlists, enable selected playlists for guests, browse local files, or open library scan and loudness settings. |
 | **Gathering Setup** | Create, edit, and delete reusable gathering profiles. |
-| **Player settings** | Set defaults for the selected player, configure audio and local playback, personalize the welcome heading, set request blocklists, and save Apple Shortcuts setup links. |
+| **Player settings** | Set defaults for the selected player, configure audio and local playback, set a Player Alias Name, personalize the welcome heading, set request blocklists, and save Apple Shortcuts setup links. |
 | **UnicornTunes settings** | Customize app-wide guest wording, room stats settings, and playlist visibility. |
 | **Setup & troubleshooting** | Connect Spotify, check the player, download diagnostics, generate a QR flyer, or set up an End Session shortcut. |
 

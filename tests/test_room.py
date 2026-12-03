@@ -130,6 +130,24 @@ class RoomTests(unittest.TestCase):
         self.assertEqual(self.app.player_blocklists('speaker')['blocked_artists'], [])
         self.assertEqual(self.app.room_state(self.sids[1])['player_blocklists'], {})
 
+    def test_player_alias_updates_display_only_and_blank_restores_reported_name(self):
+        self.app.device = 'speaker'
+        self.app.set_meta('player_names', {'speaker': 'DESKTOP-DEMO', 'other': 'Other player'})
+        route = '/api/host/player-alias'
+        with self.assertRaises(PermissionError):
+            self.app.action(self.sids[1], route, {'device': 'speaker', 'name': 'Living Room'})
+        self.app.action(self.host, route, {'device': 'speaker', 'name': ' Living Room '})
+        self.assertEqual(self.app.player_display_name('speaker'), 'Living Room')
+        self.assertEqual(self.app.player_display_name('other'), 'Other player')
+        self.assertEqual(self.app.room_state(self.host)['player_names']['speaker'], 'Living Room')
+        self.assertEqual(self.app.room_state(self.sids[1])['welcome_headline'], 'Welcome to Living Room')
+        self.assertEqual(self.app.room_state(self.sids[1])['player_aliases'], {})
+        self.assertEqual(self.app.meta('player_names')['speaker'], 'DESKTOP-DEMO')
+        self.assertEqual(self.app.device, 'speaker')
+        result = self.app.action(self.host, route, {'device': 'speaker', 'name': '  '})
+        self.assertEqual(result, {'name': 'DESKTOP-DEMO'})
+        self.assertEqual(self.app.room_state(self.sids[1])['welcome_headline'], 'Welcome to DESKTOP-DEMO')
+
     def test_initial_vote_ownership_and_distinct_additional_names(self):
         self.app.room_action(self.sids[1], '/api/profile', {'name': 'Nate'})
         self.app.submit(self.sids[1], A)

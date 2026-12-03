@@ -623,7 +623,8 @@ class RoomFeatures(RequestHistory):
             now['house_favorite'] = bool(self.db.execute('SELECT 1 FROM favorites WHERE uri=?', (uri,)).fetchone())
         welcomes = self.meta('player_welcomes', {})
         player_names = self.meta('player_names', {})
-        player_name = player_names.get(self.device)
+        aliases = self.meta('player_aliases', {})
+        player_name = aliases.get(self.device) or player_names.get(self.device)
         headline_modes = self.meta('player_main_headline', {})
         use_main = not self.device or headline_modes.get(self.device, False)
         custom_welcome = welcomes.get(self.device, '').strip()
@@ -634,7 +635,8 @@ class RoomFeatures(RequestHistory):
         expiry_warning = expires if type(expires) in (float, int) and 0 < expires <= time.time() + warn_days * 86400 else None
         return {'welcome_headline': welcome,
                 'player_auto_start': self.meta('player_auto_start', {}) if host else {},
-                'player_names': player_names if host else {},
+                'player_names': dict(player_names, **aliases) if host else {},
+                'player_aliases': aliases if host else {},
                 'boot_start_status': {
                     device: dict(status, message=status.get('message', '').replace('Pine64', self.player_display_name(device)))
                     for device, status in self.meta('boot_start_status', {}).items()
@@ -752,6 +754,21 @@ class RoomFeatures(RequestHistory):
                 proposal = dict(self.room, **values)
                 f.private_write(self.data / 'room.json', proposal)
                 self.room = proposal
+        elif route == '/api/host/player-alias':
+            device, value = body.get('device'), body.get('name')
+            names = self.meta('player_names', {})
+            if not isinstance(device, str) or device not in names:
+                raise f.Failure('Refresh players and select a playback device first.')
+            if not isinstance(value, str) or len(value.strip()) > 100:
+                raise f.Failure('Use a player alias of up to 100 characters.')
+            alias = value.strip()
+            aliases = self.meta('player_aliases', {})
+            if alias and alias != names[device]:
+                aliases[device] = alias
+            else:
+                aliases.pop(device, None)
+            self.set_meta('player_aliases', aliases)
+            return {'name': aliases.get(device, names[device])}
         elif route == '/api/host/player-blocklists':
             device = body.get('device')
             if not isinstance(device, str) or not device or len(device) > 200:
