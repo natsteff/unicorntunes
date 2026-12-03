@@ -139,6 +139,12 @@ function initializeHostDesk() {
         <p id="host-background-status" role="status"></p>
         <div id="host-background-warning" class="host-card" hidden><p>No background music selected for this configuration. Choose a playlist to keep music playing after requests run out.</p><button type="button" class="secondary" data-background-pick="player">Choose a playlist</button></div>
         <div class="host-help-links"><button type="button" class="secondary" data-host-volume>Volume controls</button><button type="button" class="secondary" data-host-go="player">Player settings</button><button type="button" class="secondary" data-host-go="setup">Player setup &amp; connection help</button></div>
+        <details class="host-card">
+          <summary>Current gathering settings</summary>
+        <div class="host-card"><h4>Background music for this gathering</h4><p>Overrides the selected player’s default until you restore it or start a new gathering.</p>
+        <p id="host-gathering-background-name"></p><button type="button" class="secondary" data-background-pick="gathering">Browse Spotify playlists</button><form class="host-settings-form" id="host-gathering-background"><label for="host-override-uri">Spotify link or URI</label><input id="host-override-uri" type="text" maxlength="200"><button id="host-restore-background" type="button" class="secondary">Restore player default</button></form><p id="host-gathering-background-status" role="status"></p></div>
+        <div id="host-room-slot"></div>
+        </details>
       </section>
       <section id="host-panel-music" class="host-panel" role="tabpanel" aria-labelledby="host-tab-music" tabindex="0" hidden>
         <div class="host-panel-heading"><h3>Music library</h3><p>Choose playlists for guests and maintain the local library.</p></div>
@@ -159,9 +165,6 @@ function initializeHostDesk() {
             <button type="submit">Save profile</button><p id="host-profile-status" role="status"></p>
           </form>
         </section>
-        <div class="host-card"><h4>Background music for this gathering</h4><p>Overrides the selected player’s default until you restore it or start a new gathering.</p>
-        <p id="host-gathering-background-name"></p><button type="button" class="secondary" data-background-pick="gathering">Browse Spotify playlists</button><form class="host-settings-form" id="host-gathering-background"><label for="host-override-uri">Spotify link or URI</label><input id="host-override-uri" type="text" maxlength="200"><button id="host-restore-background" type="button" class="secondary">Restore player default</button></form><p id="host-gathering-background-status" role="status"></p></div>
-        <div id="host-room-slot"></div>
       </section>
       <section id="host-panel-player" class="host-panel" role="tabpanel" aria-labelledby="host-tab-player" tabindex="0" hidden>
         <div class="host-panel-heading"><h3>Player settings</h3><p><strong id="host-editing-player">No player selected</strong></p><p>Choose the player you want to configure in Playback.</p></div>
@@ -472,27 +475,49 @@ function initializeHostDesk() {
         const profile=state.gathering_profiles?.[id];
         profileOpenControl=document.activeElement;
         profileId=id;
-        profileBackgroundName=profile?.background_name??state.background_music?.override?.name??'';
+        profileBackgroundName=profile?.background_name||'';
         const fields=$('host-profile-fields');
         fields.replaceChildren();
         const name=field(fields,'Profile name','host-profile-name','text',profile?.name||'');
         name.required=true;
         name.maxLength=100;
-        const uri=field(fields,'Background music link or URI','host-profile-uri','text',profile?.uri??state.background_music?.override?.uri??'');
+        const background=el('fieldset',undefined,'profile-background');
+        background.append(el('legend','Background music'));
+        const selected=el('p',undefined,'muted');
+        selected.setAttribute('aria-live','polite');
+        function describeBackground(){
+            selected.textContent=profileBackgroundName
+                ||(uri.value.trim()?'Use the link below.':'Use the player default or house fallback.');
+            clear.disabled=!uri.value.trim();
+        }
+        const actions=el('div',undefined,'buttons');
+        const browse=el('button','Browse Spotify playlists','secondary');
+        const clear=el('button','Use player default','secondary');
+        browse.type=clear.type='button';
+        actions.append(browse,clear);
+        background.append(selected,actions);
+        const uri=field(background,'Spotify link or URI','host-profile-uri','text',profile?.uri||'');
         uri.maxLength=200;
-        const hint=el('small','Use a Spotify playlist, album, or artist link. Leave blank to use the player default or house fallback.','muted');
+        const hint=el('small','Paste a Spotify playlist, album, or artist link, or choose a playlist above.','muted');
         hint.id='host-profile-uri-help';
         uri.setAttribute('aria-describedby',hint.id);
         uri.parentElement.append(hint);
-        uri.oninput=()=>{profileBackgroundName='';};
-        const browse=el('button','Browse Spotify playlists','secondary');
-        browse.type='button';
+        uri.oninput=()=>{
+            profileBackgroundName='';
+            describeBackground();
+        };
         browse.onclick=()=>openBackgroundPlaylistPicker('gathering',null,playlist=>{
             uri.value='spotify:playlist:'+playlist.id;
             profileBackgroundName=playlist.name;
-            uri.focus();
+            describeBackground();
         });
-        fields.append(browse);
+        clear.onclick=()=>{
+            uri.value='';
+            uri.oninput();
+            uri.focus();
+        };
+        describeBackground();
+        fields.append(background);
         readProfileRules=gatheringRuleFields(fields,'profile-',profile?.rules||state.room);
         $('host-profile-title').textContent=profile?'Edit gathering profile':'New gathering profile';
         $('host-profile-status').textContent='';

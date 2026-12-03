@@ -53,7 +53,7 @@ Follow the [Docker installation guide](DEPLOY.md) to configure the address, star
 
 1. Power on the playback device and stereo. Confirm the paired player appears in Spotify and has working audio.
 2. Open **Host Desk** at `/host` and sign in. In **Playback**, click **Refresh players**, then select the intended device.
-3. To keep music playing between requests, choose a default in **Player settings → Default background music**. Browse Spotify playlists or enter a Spotify playlist, album, or artist link. **Gathering Setup** can override that choice for the current event.
+3. To keep music playing between requests, choose a default in **Player settings → Default background music**. Browse Spotify playlists or enter a Spotify playlist, album, or artist link. **Playback → Current gathering settings** can override that choice for the current event.
 4. In **Playback → Player & session**, leave **Use everyday settings** selected or choose a saved **Gathering profile**. Click **Start session**. If you chose a saved profile, confirm the new gathering. Confirm the status says **Running** and music is audible. If the player has no existing playback context or saved background music, add a request to give the session a track to start with.
 5. Share the Guest Page URL or show its QR code. Guests can open the page in their browsers.
 
@@ -63,9 +63,9 @@ Waiting requests take priority over background music. Once the last request ends
 
 | Tab | What you can do |
 | --- | --- |
-| **Playback** | Select or move the session, accept guest requests, see playback status, and use **Next track**, **Stop handoff**, **Pause playback**, or **End Session**. |
+| **Playback** | Select or move the session, accept guest requests, see playback status, change the current gathering’s settings, and use **Next track**, **Stop handoff**, **Pause playback**, or **End Session**. |
 | **Music library** | Preview Spotify playlists, enable selected playlists for guests, browse local files, or open library scan and loudness settings. |
-| **Gathering Setup** | Create and edit reusable profiles, or change the current gathering’s background music, request rules, and theme. |
+| **Gathering Setup** | Create, edit, and delete reusable gathering profiles. |
 | **Player settings** | Set defaults for the selected player, configure audio and local playback, personalize the welcome heading, set request blocklists, and save Apple Shortcuts setup links. |
 | **UnicornTunes settings** | Customize app-wide guest wording, room stats settings, and playlist visibility. |
 | **Setup & troubleshooting** | Connect Spotify, check the player, download diagnostics, generate a QR flyer, or set up an End Session shortcut. |
@@ -76,7 +76,7 @@ Waiting requests take priority over background music. Once the last request ends
 
 Choose **Gathering Setup → New gathering profile** to save a recurring event such as Girls Night or Bourbon Night. A profile stores background music, fair queue, content and duration rules, repeat cooldown, and the guest theme and suggested searches. Leave its background blank to use the selected player’s usual choice. Profiles stay available until you delete them. Editing or deleting a profile leaves the active gathering and past Room stats intact.
 
-In **Playback → Player & session**, choose a saved profile and click **Start session**. Confirm to archive waiting requests and reset Tonight stats and protected turns. Resolve any outstanding handoff first. **Use everyday settings** starts ordinary playback and keeps waiting requests. **Continue current gathering** resumes the active profile without resetting it. Changes under **Current gathering rules and theme** apply to this event when a profile is active. Edit the saved profile separately to change what loads next time.
+In **Playback → Player & session**, choose a saved profile and click **Start session**. Confirm to archive waiting requests and reset Tonight stats and protected turns. Resolve any outstanding handoff first. **Use everyday settings** starts ordinary playback and keeps waiting requests. **Continue current gathering** resumes the active profile without resetting it. Changes under **Playback → Current gathering settings** apply to this event when a profile is active. Edit the saved profile separately to change what loads next time.
 
 Power-on auto-start and **Start session** work without a profile selection. Use **Player settings → Request blocklists** for track names, Spotify track URIs, and artist names that should be blocked across gatherings on that player. Existing blocklists remain the default for players without their own saved lists.
 

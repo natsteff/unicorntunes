@@ -30,7 +30,7 @@ Authenticated `/host` users can:
 
 - Save named playback locations, select a player, and start/move the existing shared session there.
 - Curate House Favorites from search. Saving a favorite does not request it. Guests can browse/request all favorites ordered by counted plays; the host can remove favorites.
-- Set explicit-content filtering, maximum length, and repeat cooldown in Gathering Setup. Set blocked track names/URIs and artist names in Player settings. Zero disables a numeric limit. Missing content ratings/durations fail closed when the respective restriction is enabled. Rules apply to favorites and are rechecked before dispatch. Newly blocked waiting songs remain visible for host removal; they cannot dispatch. Already handed-off Spotify songs cannot be recalled by a rule change.
+- Set explicit-content filtering, maximum length, and repeat cooldown in a saved profile in Gathering Setup or for the current event under Playback → Current gathering settings. Set blocked track names/URIs and artist names in Player settings. Zero disables a numeric limit. Missing content ratings/durations fail closed when the respective restriction is enabled. Rules apply to favorites and are rechecked before dispatch. Newly blocked waiting songs remain visible for host removal; they cannot dispatch. Already handed-off Spotify songs cannot be recalled by a rule change.
 - Set a theme banner and suggested searches. Themes are invitations, not automatically enforced genre restrictions.
 - Customize all five text areas, select suggested wording, hide the eyebrow, or restore the original wording. All five original defaults are retained. Custom text is rendered as text, never HTML.
 - Set the timezone used for month boundaries. Default: America/Chicago.
