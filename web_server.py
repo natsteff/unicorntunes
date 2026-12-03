@@ -391,6 +391,10 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
             actual = (state.get('device') or {}).get('id')
             self.observed_device = actual
             self.now = dict(track(item), playing=bool(state.get('is_playing')), progress_ms=state.get('progress_ms', 0)) if item else None
+            ended = self.meta('ended_session', {})
+            if (not self.enabled and not self.startup_pending and ended.get('device') == actual
+                    and ended.get('gathering') == self.meta('gathering') and not state.get('is_playing')):
+                self.now = None
             if self.startup_pending and not self.confirm_background_start(state):
                 return
             if not self.verify_uncertain_spotify_request(state):
@@ -646,6 +650,8 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
         selected = next((item for item in devices if item.get('id') == device and not item.get('is_restricted')), None)
         if not selected:
             raise f.Failure('Player unavailable. Refresh devices and check that Soloist is running.')
+        if self.meta('ended_session'):
+            self.set_meta('ended_session', {})
         names = self.meta('player_names', {})
         if selected.get('name') and names.get(device) != selected['name']:
             self.set_meta('player_names', dict(names, **{device:selected['name']}))
@@ -874,7 +880,7 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
 
     def action(self, sid, route, body):
         observed = route in ('/api/host/start','/api/host/stop','/api/host/pause',
-                            '/api/host/resume','/api/host/skip','/api/host/background',
+                            '/api/host/resume','/api/host/skip','/api/host/background','/api/host/end-session',
                             '/api/host/reconcile','/api/request','/api/vote')
         with self.diagnostics.operation():
             before = self.diagnostic_snapshot()
@@ -948,7 +954,7 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
         elif route == '/api/host/end-session':
             if body.get('confirm') is not True:
                 raise f.Failure('Confirm before shutting down the player and archiving the queue.')
-            return self.end_linked_session(body.get('device'))
+            return self.end_session(body.get('device'), body.get('gathering'))
         elif route == '/api/host/start':
             device, accepting = str(body.get('device', '')), bool(body.get('accepting', True))
             profile = body.get('profile', '')

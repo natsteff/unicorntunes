@@ -24,6 +24,8 @@ Save named profiles in **Gathering Setup**, then choose one under **Playback →
 
 A profile holds the background context, fair-queue and request rules, and guest theme and search shortcuts. The active gathering uses a copy. Editing or deleting the saved profile leaves the active copy and play history intact. **Use everyday settings** applies ordinary rules and preserves waiting requests and current Tonight stats. **Continue current gathering** resumes the active profile. Player blocklists apply across gatherings, with existing room-wide entries inherited until the player has its own saved lists.
 
+Use **Playback → End Session** to close a running or stopped gathering. It archives outstanding requests, resets the gathering and protected turns, and preserves history. On a standard Spotify Connect player it pauses the current session’s device. If Spotify cannot confirm the pause, the gathering still ends and Host Desk shows a warning. Linked players with a supported helper shut down gracefully.
+
 ## Host configuration
 
 Authenticated `/host` users can:

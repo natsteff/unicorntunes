@@ -195,15 +195,64 @@ class LocalPlayerTests(unittest.TestCase):
         with self.assertRaises(f.Failure):
             self.app.action(self.sid, route, {'device':'other','confirm':True})
         self.app.local.call.assert_not_called()
-        self.app.local.call.return_value = {}
+        self.app.local.call.side_effect = [{'agent_version': 10}, {}]
         with self.assertRaises(f.Failure):
             self.app.action(self.sid, route, {'device':'speaker','confirm':True})
         self.assertEqual(self.app.db.execute('SELECT state FROM songs').fetchone()[0], 'waiting')
-        self.app.local.call.return_value = {'shutdown_accepted':True}
+        self.app.local.call.side_effect = [{'agent_version': 10}, {'shutdown_accepted':True}]
         self.app.action(self.sid, route, {'device':'speaker','confirm':True})
         self.assertEqual(self.app.db.execute('SELECT state FROM songs').fetchone()[0], 'removed')
         self.assertEqual(self.app.meta('gathering'), 2)
         self.assertFalse(self.app.enabled)
+
+    def test_end_session_works_for_running_and_stopped_standard_players(self):
+        for running, player_state in ((True, True), (False, False)):
+            with self.subTest(running=running):
+                self.app.device = 'speaker'
+                self.app.enabled = running
+                self.app.set_meta('ended_session', {})
+                self.app.set_meta('active_gathering_profile', {'name':'Girls Night'})
+                self.app.set_meta('background_override', {'uri':'spotify:playlist:'+'p'*22})
+                self.app.db.execute("INSERT INTO songs(guest,uri,metadata,created,state) VALUES('guest','test','{}',0,'uncertain')")
+                self.app.db.commit()
+                gathering = self.app.meta('gathering')
+                current = {'device': {'id':'speaker'}, 'is_playing':player_state}
+                paused = dict(current, is_playing=False)
+                with patch.object(self.app.api, 'call', side_effect=[current, {}, paused] if running else [current]) as call:
+                    result = self.app.action(self.sid, '/api/host/end-session',
+                                             {'device':'speaker','confirm':True,'gathering':gathering})
+                if running:
+                    call.assert_any_call('/me/player/pause', 'PUT', params={'device_id':'speaker'})
+                else:
+                    call.assert_called_once_with('/me/player')
+                self.assertEqual(result, {'shutdown_accepted':False,'message':'Session ended.','pause_warning':False})
+                self.assertFalse(self.app.enabled)
+                self.assertEqual(self.app.meta('gathering'), gathering+1)
+                self.assertFalse(self.app.meta('active_gathering_profile'))
+                self.assertFalse(self.app.meta('background_override'))
+                self.assertFalse(self.app.meta('shutdown_progress'))
+                self.assertFalse(self.app.queue(''))
+
+    def test_end_session_leaves_other_device_alone_and_cleans_up_failed_pause(self):
+        self.app.device = 'speaker'
+        with patch.object(self.app.api, 'call', return_value={'device':{'id':'other'},'is_playing':True}) as call:
+            self.app.action(self.sid, '/api/host/end-session', {'device':'speaker','confirm':True})
+        call.assert_called_once_with('/me/player')
+        self.app.set_meta('ended_session', {})
+        self.app.startup_pending = {'device':'speaker'}
+        self.app.spotify_request_verification = {'deadline': 0}
+        self.app.local_config.update(enabled=True, device='speaker')
+        self.app.local = Mock()
+        self.app.local.call.return_value = {'agent_version':9}
+        with patch.object(self.app.api, 'call', side_effect=f.Failure('Unavailable')):
+            result = self.app.action(self.sid, '/api/host/end-session', {'device':'speaker','confirm':True})
+        self.app.local.call.assert_called_once_with('status')
+        self.assertTrue(result['pause_warning'])
+        self.assertFalse(result['shutdown_accepted'])
+        self.assertIsNone(self.app.startup_pending)
+        self.assertIsNone(self.app.spotify_request_verification)
+        self.assertFalse(self.app.enabled)
+        self.assertEqual(self.app.meta('ended_session')['message'], result['message'])
 
     def test_shutdown_offline_requires_consecutive_probe_failures(self):
         self.app.set_meta('shutdown_progress', {'speaker':{'phase':'waiting','accepted_at':0,'failures':0}})

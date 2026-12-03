@@ -103,7 +103,7 @@ function initializeHostDesk() {
         <p><strong>Restart the same gathering.</strong> Use <strong>Stop handoff</strong> to keep music playing, or <strong>Pause playback</strong> to stop the music. Then select <strong>Start session</strong>.</p>
         <p><strong>Optional: apply a gathering profile.</strong> In <strong>Playback → Player &amp; session</strong>, choose a saved profile, select <strong>Start session</strong>, and confirm the queue reset. Leave <strong>Use everyday settings</strong> selected for an ordinary start. Create and edit profiles in <strong>Gathering Setup</strong>. Power-on startup works as usual without a profile selection.</p>
         <button type="button" class="secondary" data-host-go="setup">Open Setup &amp; troubleshooting</button>
-        <p class="host-shutdown-callout"><strong>Whenever possible, use End Session before turning off power.</strong> Wait for the Unicorn Player to finish shutting down before switching off the amp.</p>
+        <p class="host-shutdown-callout"><strong>Use End Session to close the gathering.</strong> If your linked Unicorn Player is shutting down, wait for it to finish before switching off the amp.</p>
       </details>
       <div id="host-soloist-expiry" class="host-shutdown-callout" hidden><p id="host-soloist-expiry-text" role="status"></p><button type="button" class="secondary" id="host-soloist-jump">Soloist updates</button></div>
       <div class="host-overview">
@@ -133,7 +133,7 @@ function initializeHostDesk() {
             <div class="host-action-row"><div id="host-pause-slot"></div><p id="host-pause-help">Pause audio and stop automatic request handoff.</p></div>
             <div class="host-action-row"><div id="host-skip-slot"></div><p>Play the next request; if none is waiting, advance Spotify.</p></div>
             <div class="host-action-row"><div id="host-stop-slot"></div><p>Stop automatic handoff. Music already playing continues.</p></div>
-            <div class="host-action-row"><button id="host-end-session" type="button" class="host-danger">End Session</button><p>Archive queued requests, reset the gathering, and shut down the linked Unicorn Player.</p></div><p id="host-end-status" class="host-shutdown-callout" role="status"></p>
+            <div class="host-action-row"><button id="host-end-session" type="button" class="host-danger">End Session</button><p id="host-end-help">Archive queued requests and reset the gathering.</p></div><p id="host-end-status" class="host-shutdown-callout" role="status"></p>
           </div>
         </div>
         <p id="host-background-status" role="status"></p>
@@ -726,7 +726,7 @@ function initializeHostDesk() {
         try{
             const result=await api('/api/host/playback-helper',{device});
             if(device===selectedDevice())status.textContent=(result.ready?'Power-on start is ready.':'Playback helper update needed.')+
-                ' '+(result.shutdown_supported?'End Session is supported.':'End Session needs the current helper.')+
+                ' '+(result.shutdown_supported?'Graceful shutdown is supported.':'Update the helper for graceful shutdown.')+
                 (result.version?' Installed helper version: '+result.version+'.':'');
             await refresh();
         }catch(error){if(device===selectedDevice())status.textContent=error.message;}
@@ -760,19 +760,36 @@ function initializeHostDesk() {
         };
     }
     let shutdownRefreshTimer;
+    function endTarget(current){
+        return current.end_session_device||current.device;
+    }
     function renderShutdownProgress(current){
         const button=$('host-end-session'), status=$('host-end-status');
-        const device=selectedDevice()||current.device;
-        const progress=!current.enabled&&device===current.device?current.shutdown_progress?.[device]:null;
-        const ending=button.dataset.busy==='true'||progress?.phase==='waiting';
-        button.disabled=!current.device||!current.local_player?.enabled||current.local_player.device!==current.device||
-            device!==current.device||ending||progress?.phase==='offline';
-        button.textContent=ending?'Ending Session…':progress?.phase==='offline'?'Session Ended':'End Session';
+        const device=endTarget(current);
+        const linked=current.local_player?.enabled&&current.local_player.device===device;
+        const scope=JSON.stringify([device,current.gathering,current.enabled,current.handoff?.status==='Starting']);
+        if(status.dataset.scope!==scope){
+            status.dataset.scope=scope;
+            delete status.dataset.error;
+        }
+        const progress=!current.enabled?current.shutdown_progress?.[device]:null;
+        const recorded=current.ended_session;
+        const ended=!current.enabled&&current.handoff?.status!=='Starting'&&Boolean(recorded?.device)&&(!device||recorded.device===device)&&
+            recorded.gathering===current.gathering&&!current.queue?.length;
+        const busy=button.dataset.busy==='true';
+        const ending=busy||progress?.phase==='waiting';
+        const complete=!ending&&(ended||progress?.phase==='offline');
+        button.disabled=!device||ending||complete;
+        button.textContent=ending?'Ending Session…':complete?'Session Ended':'End Session';
         button.classList.toggle('is-ending',ending);
-        button.classList.toggle('is-ended',!ending&&progress?.phase==='offline');
+        button.classList.toggle('is-ended',complete);
         button.setAttribute('aria-busy',String(ending));
+        $('host-end-help').textContent=linked?
+            'Archive queued requests and reset the gathering. Linked players shut down if their helper supports it.':
+            'Pause playback, archive queued requests, and reset the gathering. The player stays on.';
         if(status.dataset.error!=='true'){
-            status.textContent=progress?.message?.replaceAll('Pine64',current.player_names?.[device]||'Unicorn Player')||(ending?'Ending session and requesting shutdown…':'');
+            status.textContent=progress?.message?.replaceAll('Pine64',current.player_names?.[device]||'Unicorn Player')
+                ||(busy?'Ending session…':ended?recorded.message||'Session ended.':'');
         }
         if(ending&&!shutdownRefreshTimer){
             shutdownRefreshTimer=setTimeout(async()=>{
@@ -782,19 +799,20 @@ function initializeHostDesk() {
         }
     }
     $('host-end-session').onclick=async event=>{
-        const button=event.currentTarget, device=selectedDevice()||state.device;
-        const name=$('devices').selectedOptions[0]?.dataset.name||state.player_names?.[device]||'Unicorn Player';
-        if(!confirm('End the session on '+name+', archive queued requests, and shut down the player?'))return;
+        const button=event.currentTarget, device=endTarget(state);
+        if(!device)return;
+        const option=Array.from($('devices').options).find(item=>item.value===device);
+        const name=option?.dataset.name||state.player_names?.[device]||'the current player';
+        const linked=state.local_player?.enabled&&state.local_player.device===device;
+        const action=linked?'shut down the player if its helper supports it':'pause playback';
+        if(!confirm('End the session on '+name+', archive queued requests, reset the gathering, and '+action+'?'))return;
         const status=$('host-end-status');
         delete status.dataset.error;
         button.dataset.busy='true';
-        button.disabled=true;
-        status.textContent='Ending session and requesting shutdown…';
         renderShutdownProgress(state);
         try{
-            await api('/api/host/end-session',{device,confirm:true});
+            await api('/api/host/end-session',{device,gathering:state.gathering,confirm:true});
             submitted.clear();
-            status.textContent=name+' is shutting down. Wait before switching off the amp.';
         }catch(error){status.dataset.error='true';status.textContent=error.message;}
         finally{delete button.dataset.busy;await refresh();}
     };

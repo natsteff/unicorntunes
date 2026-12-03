@@ -364,46 +364,116 @@ class LocalPlayback:
 
         threading.Thread(target=read_boot, daemon=True).start()
 
-    def end_linked_session(self, device):
-        if not device or device != self.device or not self.local_bound():
-            raise f.Failure('Select the active session’s linked Unicorn Player before ending it.')
-        progress = self.meta('shutdown_progress', {})
-        if progress.get(device, {}).get('phase') in ('waiting', 'offline'):
-            return {'shutdown_accepted': True}
+    def end_session_device(self):
+        return (self.startup_pending or {}).get('device') or self.device
+
+    def stop_session_handoff(self):
         self.mark_manual_playback_stop()
         self.enabled = False
         self.idle_ready = False
         self.background_armed = False
         self.background_pending = None
-        try:
-            result = self.local.call('power_off')
-            if result.get('shutdown_accepted') is not True:
-                raise f.Failure('The player did not confirm the shutdown request. The queue was kept.')
-        except f.Failure as error:
-            self.reason = self.error = ('Handoff stopped. Playback helper update needed for graceful shutdown.'
-                                        if 'Unknown action' in str(error) else 'Handoff stopped. ' + str(error))
-            if 'queue was kept' not in self.error.lower():
-                self.reason = self.error = self.error.rstrip('.') + '. The queue was kept.'
-            raise f.Failure(self.error) from error
+        self.background_message = ''
+        self.background_shuffle_command = None
+        self.shuffle_disable_retry = None
+        self.verified_background_context = None
+        self.startup_settle_until = 0
+
+    def finish_session_end(self, device, progress, *, shutdown=False, warning=''):
         now = time.time()
-        progress[device] = {'accepted_at':now, 'phase':'waiting', 'failures':0,
-                            'boot_id':self.meta('boot_start_status', {}).get(device, {}).get('boot_id'),
-                            'message':f'{self.player_display_name(device)} is shutting down. Wait before switching off the amp.'}
-        settings = {'local_active':None, 'next_request':None, 'selection_count':0, 'background_override':{}, 'active_gathering_profile':{}, 'start_gathering_background':False,
-                    'gathering':self.meta('gathering') + 1, 'gathering_started':now,
-                    'shutdown_progress':progress}
+        gathering = self.meta('gathering') + 1
+        if shutdown:
+            progress[device] = {'accepted_at':now, 'phase':'waiting', 'failures':0,
+                                'boot_id':self.meta('boot_start_status', {}).get(device, {}).get('boot_id'),
+                                'message':f'{self.player_display_name(device)} is shutting down. Wait before switching off the amp.'}
+            result = {'shutdown_accepted': True}
+        else:
+            progress.pop(device, None)
+            result = {'shutdown_accepted': False, 'message': 'Session ended. ' + warning if warning else 'Session ended.',
+                      'pause_warning': bool(warning)}
+        settings = {'local_active':None, 'next_request':None, 'selection_count':0, 'last_selection':None,
+                    'background_override':{}, 'active_gathering_profile':{}, 'start_gathering_background':False,
+                    'gathering':gathering, 'gathering_started':now, 'shutdown_progress':progress,
+                    'ended_session':dict(result, device=device, gathering=gathering)}
         with self.db:
             self.db.execute("UPDATE songs SET state='removed',detail='Archived at end of session' "
                             "WHERE state IN ('waiting','sending','accepted','queued','uncertain')")
             self.db.execute("UPDATE songs SET state='past',detail='Session ended' WHERE state='playing'")
             self.db.execute("UPDATE plays SET outcome='unknown' WHERE outcome='observing'")
             self.db.executemany('INSERT OR REPLACE INTO room_meta VALUES(?,?)',
-                                [(key,json.dumps(value)) for key,value in settings.items()])
-        self.local_active = self.now = None
+                                [(key,json.dumps(value)) for key, value in settings.items()])
+        self.local_active = self.now = self.observed_device = None
+        self.spotify_upcoming = {'items':[], 'updated':0, 'error':''}
         self.boot_probe_due = 0
         self.reason, self.error = 'Handoff stopped by host.', ''
         self.request_playback_refresh()
-        return {'shutdown_accepted':True}
+        return result
+
+    def end_linked_session(self, device):
+        if not device or device != self.device or self.end_session_device() != device or not self.local_bound():
+            raise f.Failure('Select the active session’s linked Unicorn Player before ending it.')
+        progress = self.meta('shutdown_progress', {})
+        if progress.get(device, {}).get('phase') in ('waiting', 'offline'):
+            return {'shutdown_accepted': True}
+        self.stop_session_handoff()
+        try:
+            result = self.local.call('power_off')
+            if result.get('shutdown_accepted') is not True:
+                raise f.Failure('The player did not confirm the shutdown request.')
+        except f.Failure as error:
+            self.reason = self.error = ('Handoff stopped. Playback helper update needed for graceful shutdown.'
+                                        if 'Unknown action' in str(error) else 'Handoff stopped. ' + str(error))
+            self.reason = self.error = self.error.rstrip('.') + '. The queue was kept.'
+            raise f.Failure(self.error) from error
+        return self.finish_session_end(device, progress, shutdown=True)
+
+    def end_session(self, device, gathering=None):
+        if not device or device != self.end_session_device():
+            raise f.Failure('Select the current session player before ending it.')
+        if gathering is not None and gathering != self.meta('gathering'):
+            raise f.Failure('The gathering changed. Refresh Playback before ending it.')
+        progress = self.meta('shutdown_progress', {})
+        if progress.get(device, {}).get('phase') in ('waiting', 'offline') and not self.enabled:
+            return {'shutdown_accepted': True}
+        previous = self.meta('ended_session', {})
+        if (not self.enabled and not self.startup_pending and previous.get('gathering') == self.meta('gathering')
+                and previous.get('device') == device
+                and not self.db.execute("SELECT 1 FROM songs WHERE state='waiting'").fetchone()):
+            return {key: value for key, value in previous.items() if key not in ('device', 'gathering')}
+
+        # Stop dispatch before any remote check. A failed or slow pause cannot resume handoff.
+        self.stop_session_handoff()
+        if device == self.device and self.local_bound():
+            try:
+                helper = self.local.call('status').get('agent_version')
+            except f.Failure:
+                helper = None
+            if type(helper) is int and helper >= 10:
+                return self.end_linked_session(device)
+
+        warnings = []
+        if self.local_active:
+            if device != self.device or not self.local_bound():
+                raise f.Failure('Local playback ownership needs review before ending the session.')
+            # Keep local ownership if MPD cannot be confirmed stopped.
+            try:
+                self.stop_local_owned()
+            except f.Failure as error:
+                self.reason = self.error = 'Handoff stopped. ' + str(error)
+                raise
+        try:
+            state = self.api.call('/me/player')
+            if state.get('is_playing') and (state.get('device') or {}).get('id') == device:
+                self.api.call('/me/player/pause', 'PUT', params={'device_id': device})
+                state = self.api.call('/me/player')
+                if state.get('is_playing') and (state.get('device') or {}).get('id') in (None, device):
+                    warnings.append('Spotify did not confirm the pause. Check the player directly.')
+            elif not (state.get('device') or {}).get('id'):
+                warnings.append('Spotify did not report an active player. Check the device if music continues.')
+        except f.Failure:
+            warnings.append('Spotify did not confirm the pause. Check the player directly.')
+        # A startup may have targeted a new device that was never committed as the saved player.
+        return self.finish_session_end(device, progress, warning=' '.join(warnings))
 
     def soloist_update(self, action):
         if not self.local_bound():
