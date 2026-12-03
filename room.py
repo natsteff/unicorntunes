@@ -29,6 +29,31 @@ DEFAULTS = {'copy': COPY, 'hide_eyebrow': False, 'fair_queue': True, 'theme': ''
             'block_explicit': False, 'max_minutes': 0, 'blocked_tracks': [], 'blocked_artists': [],
             'repeat_minutes': 0, 'locations': {}, 'timezone': 'America/Chicago'}
 
+GATHERING_RULES = ('fair_queue', 'block_explicit', 'max_minutes', 'repeat_minutes', 'theme', 'theme_searches')
+BLOCKLISTS = ('blocked_tracks', 'blocked_artists')
+
+
+def rule_settings(body, keys):
+    values = {}
+    for key in keys:
+        if key not in body:
+            continue
+        value = body[key]
+        if key in ('fair_queue', 'block_explicit'):
+            if type(value) is not bool:
+                raise f.Failure('Invalid switch setting.')
+        elif key in ('max_minutes', 'repeat_minutes'):
+            if type(value) is not int or not 0 <= value <= 1440:
+                raise f.Failure('Enter a whole number between 0 and 1440 minutes.')
+        elif key in (*BLOCKLISTS, 'theme_searches'):
+            if not isinstance(value, list) or len(value) > 100:
+                raise f.Failure('Use at most 100 entries per list.')
+            value = [str(item).strip()[:150] for item in value if str(item).strip()]
+        else:
+            value = str(value).strip()[:100]
+        values[key] = value
+    return values
+
 
 class RoomFeatures(RequestHistory):
     def room_init(self):
@@ -144,10 +169,11 @@ class RoomFeatures(RequestHistory):
             ordered.append(locked)
             waiting.remove(locked)
             count += 1
+        fair_queue = self.gathering_rules()['fair_queue']
         while waiting:
-            if self.room['fair_queue'] and (count + 1) % 3 == 0:
+            if fair_queue and (count + 1) % 3 == 0:
                 chosen = min(waiting, key=lambda r: (r['created'], r['id']))
-            elif self.room['fair_queue'] and any(r['guaranteed'] for r in waiting):
+            elif fair_queue and any(r['guaranteed'] for r in waiting):
                 chosen = next(r for r in waiting if r['guaranteed'])
             else:
                 chosen = min(waiting, key=lambda r: (-r['votes'], r['created'], r['id']))
@@ -176,20 +202,106 @@ class RoomFeatures(RequestHistory):
                 self.db.execute("INSERT OR REPLACE INTO room_meta VALUES('next_request','null')")
             self.db.execute("UPDATE songs SET state='sending' WHERE id=? AND state='waiting'", (song,))
 
-    def check_rules(self, song):
-        if self.room['block_explicit'] and song.get('explicit') is not False:
+    def gathering_rules(self):
+        active = self.meta('active_gathering_profile', {})
+        return {key: active.get('rules', {}).get(key, self.room[key]) for key in GATHERING_RULES}
+
+    def player_blocklists(self, device):
+        saved = self.meta('player_blocklists', {}).get(device)
+        return saved if saved is not None else {key: self.room[key] for key in BLOCKLISTS}
+
+    def save_gathering_profile(self, body):
+        from background_playback import context_uri
+
+        profiles = self.meta('gathering_profiles', {})
+        identifier = body.get('id', '')
+        if not isinstance(identifier, str) or (identifier and identifier not in profiles):
+            raise f.Failure('That gathering profile no longer exists.')
+        if body.get('remove') is True:
+            if not identifier:
+                raise f.Failure('Choose a gathering profile to delete.')
+            del profiles[identifier]
+        else:
+            name = str(body.get('name', '')).strip()
+            if not 1 <= len(name) <= 100:
+                raise f.Failure('Enter a profile name of up to 100 characters.')
+            if any(item['name'].casefold() == name.casefold()
+                   for key, item in profiles.items() if key != identifier):
+                raise f.Failure('A gathering profile already uses that name.')
+            if not identifier and len(profiles) >= 100:
+                raise f.Failure('At most 100 gathering profiles can be saved.')
+            supplied = body.get('rules', {})
+            if not isinstance(supplied, dict):
+                raise f.Failure('Invalid gathering rules.')
+            previous = profiles.get(identifier, {})
+            uri = context_uri(body.get('uri', ''))
+            background_name = str(body.get('background_name') or '').strip()[:200] if uri else ''
+            if not background_name and previous.get('uri') == uri:
+                background_name = previous.get('background_name', '')
+            identifier = identifier or secrets.token_hex(12)
+            profiles[identifier] = {
+                'name': name, 'uri': uri, 'background_name': background_name,
+                'rules': dict(previous.get('rules', self.gathering_rules()), **rule_settings(supplied, GATHERING_RULES)),
+            }
+        self.set_meta('gathering_profiles', profiles)
+        return {'id': identifier}
+
+    def begin_gathering(self, body):
+        if self.startup_pending:
+            raise f.Failure('Wait for startup confirmation or stop the session first.')
+        if self.db.execute("SELECT 1 FROM songs WHERE state IN ('sending','accepted','queued','uncertain')").fetchone():
+            raise f.Failure('Resolve handed-off tracks before starting a new gathering.')
+        if 'gathering' in body and body['gathering'] != self.meta('gathering'):
+            raise f.Failure('The gathering changed. Review Playback and try again.')
+        waiting = self.db.execute("SELECT count(*) FROM songs WHERE state='waiting'").fetchone()[0]
+        if 'waiting' in body and body['waiting'] != waiting:
+            raise f.Failure('The request count changed. Review the queue and confirm again.')
+        identifier = body.get('profile', '')
+        if not isinstance(identifier, str):
+            raise f.Failure('Choose a valid gathering profile.')
+        profile = self.meta('gathering_profiles', {}).get(identifier)
+        if identifier and not profile:
+            raise f.Failure('That gathering profile no longer exists.')
+        if profile and profile['uri'].startswith('spotify:playlist:') and not self.playlist_allowed(profile['uri'].split(':')[-1]):
+            raise f.Failure('Spotify did not confirm access to the profile playlist. Check the playlist in Gathering Setup.')
+        gathering = self.meta('gathering') + 1
+        background = {}
+        if profile and profile['uri']:
+            background = {'uri': profile['uri'], 'name': profile['background_name'], 'gathering': gathering}
+        meta = {'gathering': gathering, 'gathering_started': time.time(), 'background_override': background,
+                'selection_count': 0, 'last_selection': None, 'next_request': None,
+                'active_gathering_profile': dict(profile, id=identifier) if profile else {},
+                'start_gathering_background': bool(background)}
+        with self.db:
+            self.db.execute("UPDATE songs SET state='removed',detail='Archived by new gathering' WHERE state='waiting'")
+            self.db.executemany('INSERT OR REPLACE INTO room_meta VALUES(?,?)',
+                                [(key, json.dumps(value)) for key, value in meta.items()])
+        self.spotify_request_verification = None
+        self.enabled = False
+        self.idle_ready = False
+        self.background_armed = False
+        self.background_pending = None
+        self.background_message = ''
+        self.reason = 'Handoff stopped by host.'
+        self.error = ''
+        return {'ok': True}
+
+    def check_rules(self, song, device=None):
+        rules = self.gathering_rules()
+        blocklists = self.player_blocklists(self.device if device is None else device)
+        if rules['block_explicit'] and song.get('explicit') is not False:
             raise f.Failure('Explicit tracks or tracks with unknown content rating are not allowed by the host.')
-        limit = self.room['max_minutes']
+        limit = rules['max_minutes']
         if limit and (not song.get('duration_ms') or song['duration_ms'] > limit * 60000):
             raise f.Failure('This track exceeds the host track-length limit or has no verified duration.')
-        blocked = {x.casefold() for x in self.room['blocked_tracks']}
+        blocked = {x.casefold() for x in blocklists['blocked_tracks']}
         if song['uri'].casefold() in blocked or song.get('name', '').casefold() in blocked:
             raise f.Failure('This track is blocked by the host.')
         artists = song.get('artist_names') or [song.get('artists', '')]
-        if any(a.casefold() in {x.casefold() for x in self.room['blocked_artists']} for a in artists):
+        if any(a.casefold() in {x.casefold() for x in blocklists['blocked_artists']} for a in artists):
             raise f.Failure('This artist is blocked by the host.')
-        if self.room['repeat_minutes']:
-            if self.db.execute('SELECT 1 FROM requested_plays WHERE uri=? AND started>?', (song['uri'], time.time() - self.room['repeat_minutes'] * 60)).fetchone():
+        if rules['repeat_minutes']:
+            if self.db.execute('SELECT 1 FROM requested_plays WHERE uri=? AND started>?', (song['uri'], time.time() - rules['repeat_minutes'] * 60)).fetchone():
                 raise f.Failure('This song was played recently. Try another favorite.')
 
     def history_track(self, uri):
@@ -548,7 +660,11 @@ class RoomFeatures(RequestHistory):
                 'soloist_update_schedule': self.meta('soloist_update_schedule', {}) if host else {},
                 'background_music': self.background_state() if self.sessions.get(sid, {}).get('host') else None, 'now': now, 'profile': {'name': profile['name'] if profile else SHY, 'named': bool(profile and profile['named'])},
                 'local_player': dict(self.local_config, count=self.db.execute('SELECT count(*) FROM local_tracks').fetchone()[0]) if self.sessions.get(sid, {}).get('host') else None,
-                'room': self.room, 'version': os.environ.get('UNICORNTUNES_VERSION', '0.3.0-dev'),
+                'room': dict(self.room, **self.gathering_rules()),
+                'gathering_profiles': self.meta('gathering_profiles', {}) if host else {},
+                'active_gathering': self.meta('active_gathering_profile', {}) if host else {},
+                'player_blocklists': self.meta('player_blocklists', {}) if host else {},
+                'version': os.environ.get('UNICORNTUNES_VERSION', '0.3.0-dev'),
                 'spotify_upcoming': self.spotify_upcoming, 'play_id': current['id'] if current else None,
                 'reactions': reactions, 'liked': bool(current and self.db.execute('SELECT 1 FROM reactions WHERE play=? AND guest=?',(current['id'],guest)).fetchone()), 'history_cleanup': self.meta('history_cleanup',{}) if self.sessions.get(sid,{}).get('host') else None, 'background': bool(self.now and not self.db.execute("SELECT 1 FROM songs WHERE state='playing'").fetchone()),
                 'gathering': self.meta('gathering'), 'presets': PRESETS if self.sessions.get(sid, {}).get('host') else {}}
@@ -623,6 +739,26 @@ class RoomFeatures(RequestHistory):
                     raise f.Failure('Search for this song first.')
                 self.db.execute('INSERT OR IGNORE INTO favorites VALUES(?,?,?)', (uri, json.dumps(song), time.time()))
             self.db.commit()
+        elif route == '/api/host/gathering-profile':
+            return self.save_gathering_profile(body)
+        elif route == '/api/host/gathering-rules':
+            if body.get('gathering') != self.meta('gathering'):
+                raise f.Failure('The gathering changed. Reopen its settings.')
+            values = rule_settings(body, GATHERING_RULES)
+            active = self.meta('active_gathering_profile', {})
+            if active:
+                self.set_meta('active_gathering_profile', dict(active, rules=dict(active['rules'], **values)))
+            else:
+                proposal = dict(self.room, **values)
+                f.private_write(self.data / 'room.json', proposal)
+                self.room = proposal
+        elif route == '/api/host/player-blocklists':
+            device = body.get('device')
+            if not isinstance(device, str) or not device or len(device) > 200:
+                raise f.Failure('Choose a playback device first.')
+            saved = self.meta('player_blocklists', {})
+            saved[device] = dict(self.player_blocklists(device), **rule_settings(body, BLOCKLISTS))
+            self.set_meta('player_blocklists', saved)
         elif route == '/api/host/config':
             proposal = copy.deepcopy(self.room)
             if body.get('defaults'):
@@ -742,19 +878,7 @@ class RoomFeatures(RequestHistory):
             f.private_write(self.data / 'room.json', proposal)
             self.room = proposal
         elif route == '/api/host/gathering':
-            if self.startup_pending:
-                raise f.Failure('Wait for startup confirmation or stop the session first.')
-            if self.db.execute("SELECT 1 FROM songs WHERE state IN ('sending','accepted','queued','uncertain')").fetchone():
-                raise f.Failure('Resolve handed-off tracks before starting a new gathering.')
-            self.enabled = False
-            self.reason = 'Handoff stopped by host.'
-            self.db.execute("UPDATE songs SET state='removed',detail='Archived by new gathering' WHERE state='waiting'")
-            self.db.commit()
-            self.set_meta('gathering', self.meta('gathering') + 1)
-            self.set_meta('gathering_started', time.time())
-            self.set_meta('background_override', {})
-            self.set_meta('selection_count', 0)
-            self.set_meta('next_request', None)
+            return self.begin_gathering(body)
         else:
             return None
         return {'ok': True}

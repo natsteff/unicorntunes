@@ -18,13 +18,19 @@ The protected slot is the next **UnicornTunes request**, not a promise that it i
 
 **New gathering** stops handoff, archives waiting requests, resets first-turn eligibility and the three-selection cycle, and starts a new Tonight period. It preserves history and the currently playing track. It refuses to reset while a handoff remains unresolved. Restarting the server never resets the gathering or resumes handoff automatically.
 
+## Gathering profiles
+
+Save named profiles in **Gathering Setup**, then choose one under **Playback → Player & session → Start a new gathering**. Only confirming **Start new gathering** applies the selected profile. Normal manual startup and player power-on startup require no selection. After preparing a new gathering, use **Start session** to enable automatic requests.
+
+A profile holds the background context, fair-queue and request rules, and guest theme and search shortcuts. The active gathering uses a copy. Editing or deleting the saved profile leaves the active copy and play history intact. **Use everyday settings** starts a new gathering with the ordinary defaults. Player blocklists apply across gatherings, with existing room-wide entries inherited until the player has its own saved lists.
+
 ## Host configuration
 
 Authenticated `/host` users can:
 
 - Save named playback locations, select a player, and start/move the existing shared session there.
 - Curate House Favorites from search. Saving a favorite does not request it. Guests can browse/request all favorites ordered by counted plays; the host can remove favorites.
-- Set explicit-content filtering, maximum length, blocked track names/URIs, blocked artist names, and repeat cooldown. Zero disables a numeric limit. Missing content ratings/durations fail closed when the respective restriction is enabled. Rules apply to favorites and are rechecked before dispatch. Newly blocked waiting songs remain visible for host removal; they cannot dispatch. Already handed-off Spotify songs cannot be recalled by a rule change.
+- Set explicit-content filtering, maximum length, and repeat cooldown in Gathering Setup. Set blocked track names/URIs and artist names in Player settings. Zero disables a numeric limit. Missing content ratings/durations fail closed when the respective restriction is enabled. Rules apply to favorites and are rechecked before dispatch. Newly blocked waiting songs remain visible for host removal; they cannot dispatch. Already handed-off Spotify songs cannot be recalled by a rule change.
 - Set a theme banner and suggested searches. Themes are invitations, not automatically enforced genre restrictions.
 - Customize all five text areas, select suggested wording, hide the eyebrow, or restore the original wording. All five original defaults are retained. Custom text is rendered as text, never HTML.
 - Set the timezone used for month boundaries. Default: America/Chicago.

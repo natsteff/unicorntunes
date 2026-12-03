@@ -108,7 +108,7 @@ The callback listener binds all container interfaces only while this CLI login i
 
 1. Ensure the dedicated player is running and paired with the same Spotify account as UnicornTunes.
 2. Request a song in UnicornTunes if the player has no existing playback context.
-3. In the host desk, refresh devices, select the player and click **Start session**. This transfers playback, resumes the existing context or starts the top request if there is no context, and turns shuffle/repeat off.
+3. In Host Desk, optionally prepare a saved event under **Playback → Player & session → Start a new gathering**. Power-on startup and ordinary manual startup require no profile. Refresh devices, select the player and click **Start session**. This transfers playback, resumes the existing context or starts the top request if there is no context, and turns shuffle/repeat off.
 4. UnicornTunes enables automatic handoff only after it observes the selected device playing. Confirm **Running**. No handoff checkbox or manual Spotify app activation is needed.
 5. **Move session here** applies the same flow to the selected target. **Stop handoff** stops dispatch while current music continues. Host Pause stops dispatch. **Next track** starts the next UnicornTunes request and preserves a running session; when no requests are pending, it advances Spotify normally. A handed-off request is advanced to without adding its URI again. An unconfirmed skip stops dispatch for reconciliation.
 

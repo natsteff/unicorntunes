@@ -50,6 +50,63 @@ class RoomTests(unittest.TestCase):
         self.app.reserve_next()
         return chosen
 
+    def test_saved_gathering_is_applied_only_explicitly_and_copies_rules(self):
+        save = '/api/host/gathering-profile'
+        begin = '/api/host/gathering'
+        uri = 'spotify:album:' + 'a' * 22
+        profile = self.app.action(self.host, save, {'name': 'Bourbon Night', 'uri': uri,
+            'rules': {'fair_queue': False, 'max_minutes': 3, 'theme': 'Bourbon Night'}})['id']
+        with self.assertRaises(PermissionError):
+            self.app.action(self.sids[1], begin, {'profile': profile})
+        self.app.submit(self.sids[1], A)
+        self.assertTrue(self.app.gathering_rules()['fair_queue'])
+        with self.assertRaisesRegex(f.Failure, 'request count changed'):
+            self.app.action(self.host, begin, {'profile': profile, 'waiting': 0})
+        with self.app.db:
+            self.app.db.execute("UPDATE songs SET state='uncertain' WHERE uri=?", (A,))
+        with self.assertRaisesRegex(f.Failure, 'Resolve handed-off tracks'):
+            self.app.action(self.host, begin, {'profile': profile})
+        with self.app.db:
+            self.app.db.execute("UPDATE songs SET state='waiting' WHERE uri=?", (A,))
+        self.app.enabled = True
+        self.app.action(self.host, begin, {'profile': profile, 'gathering': 1, 'waiting': 1})
+        self.assertFalse(self.app.enabled)
+        self.assertEqual(self.app.meta('gathering'), 2)
+        self.assertFalse(self.app.queue(''))
+        self.assertEqual(self.app.effective_background('speaker')['uri'], uri)
+        self.assertFalse(self.app.gathering_rules()['fair_queue'])
+        self.assertEqual(self.app.room_state(self.sids[1])['gathering_profiles'], {})
+        self.app.action(self.host, '/api/host/gathering-rules', {'gathering': 2, 'max_minutes': 5})
+        self.assertEqual(self.app.gathering_rules()['max_minutes'], 5)
+        self.assertEqual(self.app.meta('gathering_profiles')[profile]['rules']['max_minutes'], 3)
+        with patch.object(self.app, 'start_session') as start:
+            self.app.action(self.host, '/api/host/start', {'device': 'speaker', 'accepting': True})
+            start.assert_called_once_with('speaker', True, gathering_background=True)
+            self.assertFalse(self.app.meta('start_gathering_background'))
+        self.app.action(self.host, save, {'id': profile, 'remove': True})
+        self.assertEqual(self.app.meta('active_gathering_profile')['name'], 'Bourbon Night')
+        self.app.action(self.host, begin, {'gathering': 2, 'waiting': 0})
+        self.assertEqual(self.app.meta('active_gathering_profile'), {})
+        self.assertTrue(self.app.gathering_rules()['fair_queue'])
+        self.assertFalse(self.app.effective_background('speaker').get('uri'))
+
+    def test_player_blocklists_preserve_legacy_rules_and_allow_per_device_changes(self):
+        self.app.room['blocked_artists'] = ['artist']
+        song = self.app.catalog[A]
+        self.app.device = 'speaker'
+        with self.assertRaisesRegex(f.Failure, 'artist is blocked'):
+            self.app.check_rules(song)
+        self.app.action(self.host, '/api/host/player-blocklists',
+                        {'device': 'speaker', 'blocked_artists': [], 'blocked_tracks': [B.upper()]})
+        self.app.check_rules(song)
+        with self.assertRaisesRegex(f.Failure, 'track is blocked'):
+            self.app.check_rules(self.app.catalog[B])
+        with self.assertRaisesRegex(f.Failure, 'artist is blocked'):
+            self.app.check_rules(song, 'another-speaker')
+        self.app.action(self.host, '/api/host/gathering', {})
+        self.assertEqual(self.app.player_blocklists('speaker')['blocked_artists'], [])
+        self.assertEqual(self.app.room_state(self.sids[1])['player_blocklists'], {})
+
     def test_initial_vote_ownership_and_distinct_additional_names(self):
         self.app.room_action(self.sids[1], '/api/profile', {'name': 'Nate'})
         self.app.submit(self.sids[1], A)

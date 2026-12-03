@@ -387,7 +387,7 @@ class LocalPlayback:
         progress[device] = {'accepted_at':now, 'phase':'waiting', 'failures':0,
                             'boot_id':self.meta('boot_start_status', {}).get(device, {}).get('boot_id'),
                             'message':f'{self.player_display_name(device)} is shutting down. Wait before switching off the amp.'}
-        settings = {'local_active':None, 'next_request':None, 'selection_count':0, 'background_override':{},
+        settings = {'local_active':None, 'next_request':None, 'selection_count':0, 'background_override':{}, 'active_gathering_profile':{}, 'start_gathering_background':False,
                     'gathering':self.meta('gathering') + 1, 'gathering_started':now,
                     'shutdown_progress':progress}
         with self.db:

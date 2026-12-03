@@ -23,16 +23,21 @@ function backgroundPlaylistButton(playlist){
     action.onclick=()=>openBackgroundPlaylistPicker('player',playlist);
     return action;
 }
-function openBackgroundPlaylistPicker(scope, playlist){
+let onBackgroundPlaylistPicked=null;
+function openBackgroundPlaylistPicker(scope, playlist, onPick=null){
     if(location.pathname!=='/host'||!state.host)return;
     backgroundPickerGeneration++;
+    onBackgroundPlaylistPicked=onPick;
     backgroundRows=playlist?[playlist]:[];
     backgroundPreset=!!playlist;
     backgroundOffset=0;
     backgroundMore=false;
     backgroundPickerDevice=$('devices').value;
     const dialog=$('background-playlist-dialog');
-    $('background-playlist-scope').value=scope;
+    const scopePicker=$('background-playlist-scope');
+    scopePicker.value=scope;
+    scopePicker.hidden=Boolean(onPick);
+    scopePicker.labels[0].hidden=Boolean(onPick);
     $('background-playlist-filter').hidden=backgroundPreset;
     document.querySelector('label[for="background-playlist-filter"]').hidden=backgroundPreset;
     $('background-playlist-filter').value='';
@@ -49,6 +54,11 @@ function renderBackgroundPlaylists(){
         if(filter&&!playlist.name.toLocaleLowerCase().includes(filter))continue;
         const row=playlistRow(playlist), save=el('button','Use this playlist','secondary');
         save.onclick=async()=>{
+            if(onBackgroundPlaylistPicked){
+                $('background-playlist-dialog').close();
+                onBackgroundPlaylistPicked(playlist);
+                return;
+            }
             save.disabled=true;
             const scope=$('background-playlist-scope').value;
             const device=backgroundPickerDevice;

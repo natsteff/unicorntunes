@@ -170,6 +170,21 @@ class LocalPlayerTests(unittest.TestCase):
             self.assertEqual(start.call_count, 1)
             self.assertIn('Another player', self.app.meta('boot_start_status')['speaker']['message'])
 
+    def test_power_on_with_saved_gathering_uses_existing_start_flow(self):
+        self.app.action(self.sid, '/api/host/gathering-profile', {'name': 'Girls Night', 'rules': {'theme': 'Dance'}})
+        self.app.local_config.update(enabled=True, device='speaker')
+        self.app.api.api.call.side_effect = lambda path, *_: (
+            {'devices': [{'id': 'speaker'}]} if path.endswith('/devices') else {'is_playing': False}
+        )
+        self.app.local = Mock()
+        status = {'state': 'stop'}
+        self.app.local.call.return_value = status
+        with patch.object(self.app, 'start_session') as start:
+            self.app.handle_player_boot('speaker', {'boot_id': 'a'*36, 'uptime': 30})
+            start.assert_called_once_with('speaker', True, local_status=status)
+        self.assertFalse(self.app.gathering_rules()['theme'])
+        self.assertEqual(self.app.meta('gathering'), 1)
+
     def test_end_session_archives_only_after_linked_board_acknowledges(self):
         self.app.device = 'speaker'
         self.app.local_config.update(enabled=True, device='speaker')

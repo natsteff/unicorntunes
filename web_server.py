@@ -632,7 +632,7 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
         self.next_poll = now + 1
         return False
 
-    def start_session(self, device, accepting, *, local_status=None):
+    def start_session(self, device, accepting, *, local_status=None, gathering_background=False):
         if self.startup_pending:
             raise f.Failure('Wait for the current startup check or stop it before starting another session.')
         self.enabled = False
@@ -672,7 +672,7 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
         already_selected = (current.get('device') or {}).get('id') == device
         playing_on_target = already_selected and self.spotify_track_playing(current)
         keep_background = bool(playing_on_target and startup_context and self.normalized_context(current) == startup_context)
-        if playing_on_target and not keep_background:
+        if playing_on_target and not keep_background and not gathering_background:
             startup_context = None
         # A remote mutation may change playback even if its response is lost.
         # Stop dispatch until the selected target and playing state are observed.
@@ -725,7 +725,7 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
                         return
                     if seed['uri'].startswith('local:'):
                         raise f.Failure('Spotify state changed during startup. Start again to begin the local request safely.')
-                    self.check_rules(seed)
+                    self.check_rules(seed, device)
                     self.commit_selection(seed['id'])
                     self.arm_background()
                     self.record_attempt(seed,'direct',device)
@@ -949,7 +949,12 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
                 raise f.Failure('Confirm before shutting down the player and archiving the queue.')
             return self.end_linked_session(body.get('device'))
         elif route == '/api/host/start':
-            self.start_session(str(body.get('device', '')), bool(body.get('accepting', True)))
+            device, accepting = str(body.get('device', '')), bool(body.get('accepting', True))
+            if self.meta('start_gathering_background', False):
+                self.start_session(device, accepting, gathering_background=True)
+                self.set_meta('start_gathering_background', False)
+            else:
+                self.start_session(device, accepting)
         elif route == '/api/host/stop':
             self.mark_manual_playback_stop()
             self.background_armed = False
@@ -1023,6 +1028,8 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
                 if 'gathering' in body and body['gathering'] != self.meta('gathering'):
                     raise f.Failure('The gathering changed. Recheck the active settings and try again.')
                 self.set_meta('background_override', {'uri': uri, 'name': name, 'gathering': self.meta('gathering')} if uri else {})
+                if not uri:
+                    self.set_meta('start_gathering_background', False)
             elif scope == 'house':
                 self.set_meta('house_background', {'uri': uri, 'name': name} if uri else {})
             elif scope == 'player':

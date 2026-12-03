@@ -187,6 +187,31 @@ class BackgroundTests(unittest.TestCase):
         self.app.action(self.sid, '/api/host/background', {'scope':'gathering', 'uri':''})
         self.assertEqual(self.app.effective_background('speaker')['uri'], CONTEXT)
 
+    def test_manual_start_of_new_profile_switches_existing_background(self):
+        self.save_background()
+        self.spotify.state['context'] = {'uri': CONTEXT}
+        target = 'spotify:album:' + 'g'*22
+        profile = self.app.action(self.sid, '/api/host/gathering-profile',
+                                  {'name': 'Bourbon Night', 'uri': target})['id']
+        self.events.clear()
+        self.app.action(self.sid, '/api/host/gathering', {'profile': profile})
+        self.assertFalse(any(event[2] != 'GET' for event in self.events))
+        original = self.spotify.call
+
+        def call(path, method='GET', payload=None, params=None):
+            if path == '/me/player/play' and method == 'PUT' and payload.get('context_uri'):
+                self.events.append(('spotify', path, method, payload))
+                self.spotify.state.update(is_playing=True, item={'uri': A},
+                                          context={'uri': payload['context_uri']})
+                return {}
+            return original(path, method, payload, params)
+
+        with patch.object(self.spotify, 'call', side_effect=call):
+            self.app.action(self.sid, '/api/host/start', {'device': 'speaker'})
+        self.assertTrue(self.app.enabled)
+        self.assertEqual(self.spotify.state['context']['uri'], target)
+        self.assertEqual(self.app.background_default('speaker')['uri'], CONTEXT)
+
     def test_background_opening_skips_default_and_last_known_position(self):
         self.app.set_meta('background_playlist_sizes', {CONTEXT.rsplit(':', 1)[-1]:3})
         with patch('background_playback.random.randrange', return_value=0):
