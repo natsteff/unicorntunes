@@ -150,6 +150,10 @@ The MPD trial plays files accessible on the playback device independently of Spo
 
 Install `ffmpeg` on the playback device and use the v0.7.0 restricted-agent update. Follow [cached loudness and automatic volume](LOCAL_FILES.md#cached-loudness-and-automatic-volume-v070). Each library scan analyzes new/changed files, skips valid cached results and prunes removed entries. Playback adjusts MPD volume on original files; no audio copies are generated. The final source balance needs a listening comparison on the installed output.
 
+## Start a session on power-on
+
+On a linked player with a compatible restricted helper, enable **Player settings → Start session on power-on**. Select a background playlist so the room can start with an empty guest queue. Power on the device and speakers together and confirm **Running** and audible music in Host Desk. The app checks for a fresh boot and waits for the matching player. It leaves an existing session on another player in control and respects a host Pause or Stop during that boot. See the [agent requirement](upgrade-notes.md#upgrade-notes-for-v084).
+
 ## Enable graceful shutdown
 
 On the linked Pine64, use the published v0.8.5 release files. Run `bash deploy/update-local-agent.sh` as the existing UnicornTunes audio user to update the playback helper. Then run the following as an administrator, substituting the actual audio user if it differs:
@@ -161,3 +165,35 @@ sudo bash deploy/enable-player-shutdown.sh foxtunes
 The helper can schedule one fixed systemd power-off command. The configuration grants the audio user permission for that exact command. Existing forced-command SSH restrictions still apply. The shutdown is scheduled five seconds after acceptance so the Docker server can receive the acknowledgement before the Pine64 goes offline.
 
 In **Host Desk → Playback**, select the linked session player and use **End Session**. Confirm the player name and queue reset. Wait for the board to power down before cutting power at the amp. If shutdown was not acknowledged, UnicornTunes keeps the queue and shows the result in the Host Desk.
+
+## Inspect and calibrate audio levels
+
+A Spotify desktop app is not needed for routine playback. For PulseAudio installations, sign in as the existing audio service user on the playback device and inspect routing first:
+
+```sh
+pactl info
+pactl list short sinks
+pactl list sink-inputs
+```
+
+Identify Soloist's current stream and the output actually feeding the speakers; do not guess numeric IDs or apply changes to every stream. After substituting the inspected IDs, these are examples of separate controls:
+
+```sh
+pactl set-sink-input-volume SOLOIST_STREAM_ID 60%
+pactl set-sink-volume OUTPUT_SINK_ID 65%
+```
+
+These commands change live levels; they do not install a persistent startup policy. Run them in the audio user's session, not an unrelated root audio session. Inspect `pactl list sink-inputs` and `pactl list sinks` again to verify the result. Recheck after restarting Soloist, changing outputs and rebooting. Use the installed Soloist version's `--help` and existing service configuration when reviewing startup volume; keep API keys and service arguments private.
+
+In one installation, 95% Soloist stream volume produced audible distortion. A 60% stream with 65% analog output was accepted as a temporary listening balance. These are observations, not universal recommended levels or proof of reboot persistence. MPD's separate 50% manual trial setting did not control Spotify. Begin conservatively, raise one stage in small steps and compare several quiet and loud Spotify/local tracks. If distortion appears, lower the last upstream change before raising the amplifier. Avoid output boost above 100%; investigate routing, gain and hardware rather than stacking boosts. Establish a clean baseline before calibrating local loudness, then validate transitions in both directions. See the [cached loudness guide](LOCAL_FILES.md#cached-loudness-and-automatic-volume-v070).
+
+## End Session from Apple Shortcuts
+
+1. With the linked Pine64 selected in Host Desk, open **Setup & troubleshooting → End Session shortcut** and create a credential. This requires a configured HTTPS public URL. Copy the URL and full Authorization header value while they are displayed.
+2. In Apple Shortcuts, create **End UnicornTunes Session**. Add **Get Contents of URL** using the URL you copied. Set **Method** to **POST**. Under **Headers**, enter `Authorization` in **Key** and paste the full value, including `Bearer `, into **Text**. Leave **Request Body** on **JSON** with no fields. [See the request setup screenshot](docs/images/shortcuts-end-session.png). Its header value is a placeholder.
+3. Use **Get Dictionary Value** to read `message` from the response and show it in a notification. To follow progress, while `phase` is `waiting`, wait about three seconds and use a separate **GET** action with the same URL and Authorization header. Stop polling when the phase changes or after about 90 seconds. Show the last message and check the Pine64 physically before switching off power. If a request errors or times out, check status with GET before trying another POST.
+4. When you are ready to shut down the player, run the shortcut manually and verify that End Session works. Then go to **Shortcuts → Automation → + → NFC**, tap **Scan**, hold the iPhone near the tag, and select **Run Immediately**. Add **Run Shortcut** and select **End UnicornTunes Session**. After the player is back up, test the tag. Each iPhone needs its own automation setup. A configured phone can run it without a Host Desk sign-in. [See the finished NFC automation](docs/images/shortcuts-nfc-automation.jpg).
+
+The credential is bound to the linked player selected when it was created. It cannot follow a session to a different player. UnicornTunes currently stores one shortcut credential per installation. Creating a credential for a different linked player replaces the previous one. Keep the credential out of the NFC tag, URL parameters, and shared screenshots. Use **Revoke credential** in Host Desk if a configured phone is lost.
+
+To save setup links, open **Player settings → Apple Shortcuts**. Use **Copy iCloud Link** in Apple Shortcuts and save it as the **NFC End Session shortcut iCloud link**. You can also save an HTTPS **NFC tag setup guide link**. These links are visible to signed-in hosts. Consider using a placeholder credential in the shared copy. If you include a working credential, anyone who imports the shortcut and can reach UnicornTunes can run End Session, even without scanning the NFC tag.
