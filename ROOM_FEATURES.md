@@ -20,9 +20,9 @@ The protected slot is the next **UnicornTunes request**, not a promise that it i
 
 ## Gathering profiles
 
-Save named profiles in **Gathering Setup**, then choose one under **Playback → Player & session → Start a new gathering**. Only confirming **Start new gathering** applies the selected profile. Normal manual startup and player power-on startup require no selection. After preparing a new gathering, use **Start session** to enable automatic requests.
+Save named profiles in **Gathering Setup**, then choose one under **Playback → Player & session → Gathering profile**. Click **Start session** and confirm the new gathering. Power-on startup requires no profile selection.
 
-A profile holds the background context, fair-queue and request rules, and guest theme and search shortcuts. The active gathering uses a copy. Editing or deleting the saved profile leaves the active copy and play history intact. **Use everyday settings** starts a new gathering with the ordinary defaults. Player blocklists apply across gatherings, with existing room-wide entries inherited until the player has its own saved lists.
+A profile holds the background context, fair-queue and request rules, and guest theme and search shortcuts. The active gathering uses a copy. Editing or deleting the saved profile leaves the active copy and play history intact. **Use everyday settings** applies ordinary rules and preserves waiting requests and current Tonight stats. **Continue current gathering** resumes the active profile. Player blocklists apply across gatherings, with existing room-wide entries inherited until the player has its own saved lists.
 
 ## Host configuration
 

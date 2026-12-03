@@ -101,7 +101,7 @@ function initializeHostDesk() {
         <p><strong>Start automatically.</strong> With <strong>Start session on power-on</strong> enabled in Player settings, turn on the player and speakers. Garage has taken about a minute to start playing. Wait for <strong>Running</strong> before sending requests.</p>
         <p><strong>Start manually.</strong> If automatic start is off, refresh players, choose the room’s player, then select <strong>Start session</strong>. Check for Running and audible playback.</p>
         <p><strong>Restart the same gathering.</strong> Use <strong>Stop handoff</strong> to keep music playing, or <strong>Pause playback</strong> to stop the music. Then select <strong>Start session</strong>.</p>
-        <p><strong>Optional: apply a gathering profile.</strong> In <strong>Playback → Player &amp; session</strong>, choose a saved profile and select <strong>Start new gathering</strong>. Confirm the queue reset, then choose <strong>Start session</strong>. Create and edit profiles in <strong>Gathering Setup</strong>. Power-on startup works as usual without a profile selection.</p>
+        <p><strong>Optional: apply a gathering profile.</strong> In <strong>Playback → Player &amp; session</strong>, choose a saved profile, select <strong>Start session</strong>, and confirm the queue reset. Leave <strong>Use everyday settings</strong> selected for an ordinary start. Create and edit profiles in <strong>Gathering Setup</strong>. Power-on startup works as usual without a profile selection.</p>
         <button type="button" class="secondary" data-host-go="setup">Open Setup &amp; troubleshooting</button>
         <p class="host-shutdown-callout"><strong>Whenever possible, use End Session before turning off power.</strong> Wait for the Unicorn Player to finish shutting down before switching off the amp.</p>
       </details>
@@ -124,13 +124,9 @@ function initializeHostDesk() {
           <div class="host-card"><h4>Player &amp; session</h4><label for="devices">Use this playback device</label><div class="host-device-row"><div id="host-devices-slot"></div><div id="host-refresh-slot"></div></div>
             <p id="host-playback-account" class="muted"></p><label class="host-checkbox" for="accepting"><span id="host-accepting-slot"></span>Accept guest requests</label>
             <p class="muted">Choose Start or Move to apply a player selection. Guest request preferences save immediately.</p>
-            <details>
-              <summary>Start a new gathering (optional)</summary>
-              <label for="host-gathering-choice">Gathering profile</label>
-              <select id="host-gathering-choice"><option value="">Use everyday settings</option></select>
-              <div class="buttons"><button type="button" class="secondary" id="host-new-gathering">Start new gathering</button><button type="button" class="secondary" data-host-go="room">Gathering Setup</button></div>
-              <p id="host-new-gathering-status" role="status"></p>
-            </details>
+            <label for="host-gathering-choice">Gathering profile <span class="muted">(optional)</span></label>
+            <select id="host-gathering-choice" aria-describedby="host-gathering-help"><option value="">Use everyday settings</option></select>
+            <p class="muted" id="host-gathering-help">Create or edit profiles in the <strong>Gathering Setup</strong> tab.</p>
             <p id="host-pending" role="status" hidden></p><div id="host-start-slot"></div><p id="host-start-help" class="muted"></p>
           </div>
           <div class="host-card"><h4>During playback</h4>
@@ -156,13 +152,14 @@ function initializeHostDesk() {
           <div class="buttons"><button type="button" id="host-add-gathering-profile">New gathering profile</button></div>
           <div id="host-gathering-profiles"></div>
         </div>
-        <dialog id="host-profile-dialog" aria-labelledby="host-profile-title">
-          <div class="sectionhead"><h3 id="host-profile-title">Gathering profile</h3><button type="button" id="host-profile-close" class="secondary">Close</button></div>
+        <section id="host-profile-editor" class="host-card" aria-labelledby="host-profile-title" hidden>
+          <div class="sectionhead"><h3 id="host-profile-title">Gathering profile</h3><button type="button" id="host-profile-close" class="secondary">Cancel</button></div>
           <form id="host-profile-form" class="host-settings-form">
             <div id="host-profile-fields" class="config-grid"></div>
             <button type="submit">Save profile</button><p id="host-profile-status" role="status"></p>
           </form>
-        </dialog><div class="host-card"><h4>Background music for this gathering</h4><p>Overrides the selected player’s default until you restore it or start a new gathering.</p>
+        </section>
+        <div class="host-card"><h4>Background music for this gathering</h4><p>Overrides the selected player’s default until you restore it or start a new gathering.</p>
         <p id="host-gathering-background-name"></p><button type="button" class="secondary" data-background-pick="gathering">Browse Spotify playlists</button><form class="host-settings-form" id="host-gathering-background"><label for="host-override-uri">Spotify link or URI</label><input id="host-override-uri" type="text" maxlength="200"><button id="host-restore-background" type="button" class="secondary">Restore player default</button></form><p id="host-gathering-background-status" role="status"></p></div>
         <div id="host-room-slot"></div>
       </section>
@@ -415,13 +412,16 @@ function initializeHostDesk() {
             'The saved background playlist is hidden by the owned and collaborative playlist setting. The selection was kept. Choose an eligible playlist or change the setting.':null)||
             (current.device===selected&&(background.message||health.background_message))||
             (effective.uri?'Background music uses the '+source+(effective.name?' · '+effective.name:''):'');
-        $('save').disabled=starting;
-        $('save').textContent=starting?'Starting…':!running?'Start session':moving?'Move session here':dirty?'Apply & restart session':'Restart session';
-        $('save').classList.toggle('secondary',running&&!dirty&&!moving);
-        $('save').hidden=running&&!dirty&&!moving;
+        const startingGathering=Boolean(current.gathering_profiles?.[gatheringChoice.value]);
+        const startingEveryday=!gatheringChoice.value&&Boolean(current.active_gathering?.id);
+        $('host-gathering-choice').disabled=starting||window.hostStartPending;
+        $('save').disabled=starting||window.hostStartPending;
+        $('save').textContent=(starting||window.hostStartPending)?'Starting…':(startingGathering||!running||startingEveryday)?'Start session':moving?'Move session here':dirty?'Apply & restart session':'Restart session';
+        $('save').classList.toggle('secondary',running&&!dirty&&!moving&&!startingGathering&&!startingEveryday);
+        $('save').hidden=running&&!dirty&&!moving&&!startingGathering&&!startingEveryday;
         $('host-pending').hidden=!dirty;
         $('host-pending').textContent='Changes not yet applied. '+(running?'Moving or restarting can affect playback.':'Start the session to apply them.');
-        $('host-start-help').textContent=running?(moving?'Move playback and future requests to the selected player.':'Session running. Choose another player above to move the session.'):'Activate the selected player and enable automatic requests. Shuffle and repeat are turned off.';
+        $('host-start-help').textContent=startingGathering?'Start the selected gathering and reset Tonight stats and protected turns.':startingEveryday?'Use everyday rules and keep waiting requests.':running?(moving?'Move playback and future requests to the selected player.':'Session running. Choose another player above to move the session.'):'Activate the selected player and enable automatic requests. Shuffle and repeat are turned off.';
     };
     let accountTimer, accountLoading=false, accountLoaded=false;
     function showAccount(value){const label=value.status==='verified'?value.display_name:value.status==='not_connected'?'Not connected':'Unable to verify';$('host-account-summary').textContent='Spotify account: '+label;$('host-playback-account').textContent=value.status==='verified'?value.display_name:'';$('host-account-details').textContent=label+(value.verified_at?' · Verified '+new Date(value.verified_at*1000).toLocaleString():'');}
@@ -429,14 +429,18 @@ function initializeHostDesk() {
     $('host-account-refresh').onclick=checkAccount;
     $('host-diagnostics-download').onclick=async()=>{const b=$('host-diagnostics-download');b.disabled=true;try{const report=await api('/api/host/diagnostics',{});const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='unicorntunes-diagnostics.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);$('host-diagnostics-status').textContent='Report downloaded. It contains recent diagnostic events; review before sharing.';}catch(error){$('host-diagnostics-status').textContent='Unable to download diagnostics. Sign in and try again.';}finally{b.disabled=false;}};
     const gatheringChoice=$('host-gathering-choice');
-    const newGathering=$('host-new-gathering');
-    const profileDialog=$('host-profile-dialog');
-    let profilesShown='', profileId='', profileBackgroundName='', readProfileRules, gatheringBusy=false;
+    const profileEditor=$('host-profile-editor');
+    let profilesShown='', profileId='', profileBackgroundName='', readProfileRules, profileOpenControl;
+    gatheringChoice.onchange=()=>renderHostDesk(state,settingsDirty);
+    function closeProfile(){
+        profileEditor.hidden=true;
+        profileOpenControl?.focus();
+    }
     function renderGatheringProfiles(current){
         const profiles=current.gathering_profiles||{};
         $('host-current-gathering').textContent='Current gathering: '+(current.active_gathering?.name||'Everyday');
-        newGathering.disabled=gatheringBusy||current.handoff?.status==='Starting';
-        const revision=JSON.stringify(profiles);
+        const active=current.active_gathering?.id;
+        const revision=JSON.stringify([profiles,active]);
         if(revision===profilesShown)return;
         profilesShown=revision;
         const previous=gatheringChoice.value;
@@ -459,12 +463,14 @@ function initializeHostDesk() {
             row.append(el('strong',profile.name),edit,remove);
             list.append(row);
         }
-        if(profiles[previous])gatheringChoice.value=previous;
+        if(active)gatheringChoice.add(new Option('Continue current gathering','continue-current'));
+        if(profiles[previous]||active&&previous==='continue-current')gatheringChoice.value=previous;
         if(!list.childElementCount)list.append(el('p','No saved gathering profiles.','muted'));
     }
 
     function openProfile(id=''){
         const profile=state.gathering_profiles?.[id];
+        profileOpenControl=document.activeElement;
         profileId=id;
         profileBackgroundName=profile?.background_name??state.background_music?.override?.name??'';
         const fields=$('host-profile-fields');
@@ -490,11 +496,11 @@ function initializeHostDesk() {
         readProfileRules=gatheringRuleFields(fields,'profile-',profile?.rules||state.room);
         $('host-profile-title').textContent=profile?'Edit gathering profile':'New gathering profile';
         $('host-profile-status').textContent='';
-        profileDialog.showModal();
+        profileEditor.hidden=false;
         name.focus();
     }
     $('host-add-gathering-profile').onclick=()=>openProfile();
-    $('host-profile-close').onclick=()=>profileDialog.close();
+    $('host-profile-close').onclick=closeProfile;
     $('host-profile-form').onsubmit=async event=>{
         event.preventDefault();
         const submit=event.currentTarget.querySelector('[type="submit"]');
@@ -502,31 +508,12 @@ function initializeHostDesk() {
         try{
             await api('/api/host/gathering-profile',{id:profileId,name:$('host-profile-name').value,
                 uri:$('host-profile-uri').value,background_name:profileBackgroundName,rules:readProfileRules()});
-            profileDialog.close();
+            closeProfile();
             await refresh();
             notify('Gathering profile saved.');
         }catch(error){$('host-profile-status').textContent=error.message;}
         finally{submit.disabled=false;}
     };
-    newGathering.onclick=async()=>{
-        const profile=gatheringChoice.value;
-        const name=state.gathering_profiles?.[profile]?.name||'Everyday';
-        const waiting=state.queue.filter(song=>song.state==='waiting').length;
-        const gathering=state.gathering;
-        if(!confirm('Start “'+name+'” and archive '+waiting+' waiting '+(waiting===1?'request':'requests')+
-            '? Tonight stats and protected turns reset. Music can continue while request handoff stops. Choose Start session when you are ready.'))return;
-        gatheringBusy=newGathering.disabled=true;
-        const status=$('host-new-gathering-status');
-        try{
-            await api('/api/host/gathering',{profile,gathering,waiting});
-            submitted.clear();
-            gatheringChoice.value='';
-            status.textContent='Gathering ready. Choose Start session to enable automatic requests.';
-            await refresh();
-        }catch(error){status.textContent=error.message;await refresh();}
-        finally{gatheringBusy=false;newGathering.disabled=state.handoff?.status==='Starting';}
-    };
-
     const blockedTracks=$('host-blocked-tracks'), blockedArtists=$('host-blocked-artists');
     const blocklistStatus=$('host-blocklists-status');
     const blocklistEditor=bindSettingsAutosave($('host-player-blocklists'),{

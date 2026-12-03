@@ -632,7 +632,7 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
         self.next_poll = now + 1
         return False
 
-    def start_session(self, device, accepting, *, local_status=None, gathering_background=False):
+    def start_session(self, device, accepting, *, local_status=None, gathering_background=False, devices=None):
         if self.startup_pending:
             raise f.Failure('Wait for the current startup check or stop it before starting another session.')
         self.enabled = False
@@ -641,7 +641,8 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
         self.background_pending = None
         if self.db.execute("SELECT id FROM songs WHERE state IN ('sending','uncertain')").fetchone():
             raise f.Failure('Reconcile the uncertain handoff before starting a session.')
-        devices = self.api.call('/me/player/devices').get('devices', [])
+        if devices is None:
+            devices = self.api.call('/me/player/devices').get('devices', [])
         selected = next((item for item in devices if item.get('id') == device and not item.get('is_restricted')), None)
         if not selected:
             raise f.Failure('Player unavailable. Refresh devices and check that Soloist is running.')
@@ -950,7 +951,33 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
             return self.end_linked_session(body.get('device'))
         elif route == '/api/host/start':
             device, accepting = str(body.get('device', '')), bool(body.get('accepting', True))
-            if self.meta('start_gathering_background', False):
+            profile = body.get('profile', '')
+            if not isinstance(profile, str):
+                raise f.Failure('Choose a valid gathering profile.')
+            everyday = 'profile' in body and not profile and bool(self.meta('active_gathering_profile', {}))
+            if profile or everyday:
+                if self.startup_pending or self.db.execute(
+                        "SELECT 1 FROM songs WHERE state IN ('sending','accepted','queued','uncertain')").fetchone():
+                    raise f.Failure('Wait for startup or resolve handed-off tracks before changing the gathering.')
+                devices = self.api.call('/me/player/devices').get('devices', [])
+                if not any(item.get('id') == device and not item.get('is_restricted') for item in devices):
+                    raise f.Failure('Player unavailable. Refresh players before starting the session.')
+                if profile:
+                    self.begin_gathering(body)
+                else:
+                    with self.db:
+                        self.db.executemany('INSERT OR REPLACE INTO room_meta VALUES(?,?)',
+                                            [('active_gathering_profile', '{}'), ('background_override', '{}'),
+                                             ('start_gathering_background', 'false')])
+                try:
+                    self.start_session(device, accepting, gathering_background=True, devices=devices)
+                except f.Failure as error:
+                    detail = 'Gathering applied' if profile else 'Everyday settings applied'
+                    raise f.Failure(f'{detail}, but playback could not start. {error}',
+                                    status=error.status, uncertain=error.uncertain,
+                                    provider_reason=error.provider_reason) from error
+                self.set_meta('start_gathering_background', False)
+            elif self.meta('start_gathering_background', False):
                 self.start_session(device, accepting, gathering_background=True)
                 self.set_meta('start_gathering_background', False)
             else:

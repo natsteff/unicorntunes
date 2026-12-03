@@ -308,7 +308,42 @@ $('accepting').onchange=async event=>{
     }catch(error){notify(error.message);}
     finally{checkbox.checked=state.accepting;checkbox.disabled=false;}
 };
-$('save').onclick=async()=>{let error='';$('save').disabled=true;message('Starting player…');try{await api('/api/host/start',{device:$('devices').value,accepting:$('accepting').checked});}catch(e){error=e.message;}settingsDirty=false;await refreshAfterPlaybackAction();message(error||(state.enabled?'Session running. Requests will play through the selected player.':''));$('save').disabled=state.handoff?.status==='Starting';};
+$('save').onclick=async()=>{
+    const choice=$('host-gathering-choice'), selected=choice?.value||'';
+    const profile=selected==='continue-current'?'':selected;
+    const body={device:$('devices').value,accepting:$('accepting').checked};
+    const gathering=state.gathering;
+    if(profile){
+        if(!body.device){message('Choose a playback device first.');return;}
+        const waiting=state.queue.filter(song=>song.state==='waiting').length;
+        const name=state.gathering_profiles?.[profile]?.name;
+        if(!name||!confirm('Start “'+name+'” and archive '+waiting+' waiting '+(waiting===1?'request':'requests')+
+            '? Tonight stats and protected turns reset.'))return;
+        Object.assign(body,{profile,gathering,waiting});
+    }else if(choice&&!selected){
+        body.profile='';
+    }
+    let error='';
+    window.hostStartPending=true;
+    $('save').disabled=true;
+    if(choice)choice.disabled=true;
+    message('Starting player…');
+    try{await api('/api/host/start',body);}
+    catch(e){error=e.message;}
+    try{
+        settingsDirty=false;
+        await refreshAfterPlaybackAction();
+        if(profile&&state.gathering!==gathering){
+            submitted.clear();
+            choice.value='continue-current';
+        }
+    }finally{
+        window.hostStartPending=false;
+        if(typeof renderHostDesk==='function'&&location.pathname==='/host')renderHostDesk(state,settingsDirty);
+        else $('save').disabled=state.handoff?.status==='Starting';
+    }
+    message(error||(state.enabled?'Session running. Requests will play through the selected player.':''));
+};
 $('stop').onclick=async()=>{try{await api('/api/host/stop',{});await refreshAfterPlaybackAction();message('Session stopped. No new requests will be sent; current music continues.');}catch(e){message(e.message);}};
 $('refreshdevices').onclick=()=>loadDevices();
 for(const action of ['pause','skip'])$(action).onclick=async()=>{const command=action==='pause'&&state.now&&!state.now.playing?'resume':action;const prompt=command==='resume'?'Resume audio on the selected player? Request handoff stays stopped.':command==='pause'?'Pause audio and stop request handoff?':'Play the next request or continue with background music?';if(!confirm(prompt))return;$(action).disabled=true;try{await api('/api/host/'+command,{});message(command==='resume'?'Resume requested. Checking playback; request handoff remains stopped.':command==='skip'?'Next track requested. Checking playback.':'Pause requested. Checking playback; request handoff stopped.');}catch(e){message(e.message);}finally{await refreshAfterPlaybackAction();}};

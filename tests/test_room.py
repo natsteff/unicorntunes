@@ -90,6 +90,29 @@ class RoomTests(unittest.TestCase):
         self.assertTrue(self.app.gathering_rules()['fair_queue'])
         self.assertFalse(self.app.effective_background('speaker').get('uri'))
 
+    def test_start_session_applies_optional_profile_and_everyday_keeps_requests(self):
+        profile = self.app.action(self.host, '/api/host/gathering-profile',
+                                  {'name': 'Girls Night', 'rules': {'theme': 'Dance'}})['id']
+        self.app.submit(self.sids[1], A)
+        route = '/api/host/start'
+        payload = {'device': 'speaker', 'profile': profile, 'gathering': 1, 'waiting': 1}
+        with patch.object(self.app, 'start_session') as start:
+            with self.assertRaisesRegex(f.Failure, 'Player unavailable'):
+                self.app.action(self.host, route, dict(payload, device='missing'))
+            self.assertEqual(len(self.app.queue('')), 1)
+            start.assert_not_called()
+            self.app.action(self.host, route, payload)
+            self.assertEqual(start.call_count, 1)
+            self.assertEqual(self.app.meta('gathering'), 2)
+            self.assertEqual(self.app.gathering_rules()['theme'], 'Dance')
+            self.assertEqual(self.app.queue(''), [])
+            self.app.submit(self.sids[2], B)
+            self.app.action(self.host, route, {'device': 'speaker', 'profile': ''})
+            self.assertEqual(start.call_count, 2)
+            self.assertEqual(self.app.meta('gathering'), 2)
+            self.assertEqual(self.app.gathering_rules()['theme'], '')
+            self.assertEqual([item['uri'] for item in self.app.queue('')], [B])
+
     def test_player_blocklists_preserve_legacy_rules_and_allow_per_device_changes(self):
         self.app.room['blocked_artists'] = ['artist']
         song = self.app.catalog[A]
