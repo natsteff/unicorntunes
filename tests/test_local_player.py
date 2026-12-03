@@ -32,6 +32,35 @@ class LocalPlayerTests(unittest.TestCase):
             self.app.action(guest, '/api/host/local-test', {})
         self.assertEqual(json.loads((Path(self.temp.name)/'local-player.json').read_text()), dict(config,loudness_method='cached-volume-v1',normalization_enabled=False))
 
+    def test_two_connections_persist_and_boot_does_not_take_over(self):
+        for device in ('garage', 'lounge'):
+            self.app.action(self.sid, '/api/host/local-config',
+                            dict(enabled=True, host=device+'.example', user='audio', port=22, device=device, volume=50))
+        self.app.db.close()
+        self.app = web_server.App(Path(self.temp.name), Mock())
+        self.app.device = 'garage'
+        self.assertEqual(self.app.local.config['host'], 'garage.example')
+        lounge = self.app.linked_player('lounge')
+        self.assertEqual(lounge.config['host'], 'lounge.example')
+        lounge.call = Mock(return_value={'state':'stop'})
+        self.app.local.call = Mock()
+        sid, session = self.app.session('')
+        session['host'] = True
+        self.app.action(sid, '/api/host/local-test', {'device':'lounge'})
+        self.app.local.call.assert_not_called()
+        lounge.call.assert_called_once_with('status')
+
+        self.app.enabled = True
+        snapshot = {'boot_id':'d'*36, 'uptime':15}
+        with patch.object(self.app, 'start_session') as start:
+            self.app.handle_player_boot('lounge', snapshot)
+            start.assert_not_called()
+            self.assertIn('Another player owns', self.app.meta('boot_start_status')['lounge']['message'])
+            self.app.enabled = False
+            self.app.api.api.call.side_effect = [{'devices':[{'id':'lounge'}]}, {}]
+            self.app.handle_player_boot('lounge', dict(snapshot, boot_id='e'*36))
+            start.assert_called_once_with('lounge', True, local_status={'state':'stop'})
+
     def test_rejects_shell_arguments(self):
         for host in ['-oProxyCommand=bad', 'host;bad', 'host\nbad']:
             with self.assertRaises(f.Failure):
@@ -40,7 +69,7 @@ class LocalPlayerTests(unittest.TestCase):
     def test_scan_does_not_play_or_call_spotify(self):
         self.app.local_config['enabled'] = True
         song = dict(uri='local:'+'a'*64,name='Test', artists='Artist',album='',year='')
-        self.app.local = Mock()
+        self.app.local.call = Mock()
         self.app.local.call.side_effect = [{'job':'1'}, {'updating':False,'agent_version':6}, {'items':[song]}, {'started':True}]
         self.assertEqual(self.app.scan_local(), {'count':1,'loudness':{'started':True}})
         self.assertEqual([c.args[0] for c in self.app.local.call.call_args_list], ['scan','status','library','loudness_start'])
@@ -48,7 +77,7 @@ class LocalPlayerTests(unittest.TestCase):
         self.assertEqual(self.app.db.execute('SELECT count(*) FROM local_tracks').fetchone()[0], 1)
 
     def test_old_agent_indexes_without_starting_obsolete_copy_job(self):
-        self.app.local_config['enabled']=True;self.app.local=Mock()
+        self.app.local_config['enabled']=True;self.app.primary_local.call=Mock()
         self.app.local.call.side_effect=[{}, {'updating':False,'agent_version':5}, {'items':[]}]
         result=self.app.scan_local()
         self.assertIn('v0.7.0',result['loudness_error'])
@@ -74,7 +103,7 @@ class LocalPlayerTests(unittest.TestCase):
 
     def test_output_volume_targets_linked_device_and_verified_sink(self):
         self.app.local_config.update(enabled=True, device='speaker')
-        self.app.local = Mock()
+        self.app.local.call = Mock()
         with self.assertRaises(f.Failure):
             self.app.action(self.sid, '/api/host/output-volume', {'device':'other','sink':'analog','volume':40})
         self.app.local.call.assert_not_called()
@@ -111,7 +140,7 @@ class LocalPlayerTests(unittest.TestCase):
     def test_session_soloist_expiry_warning_is_host_only_and_configurable(self):
         self.app.device = 'speaker'
         self.app.local_config.update(enabled=True, device='speaker')
-        self.app.local = Mock()
+        self.app.local.call = Mock()
         expires = local_player.time.time() + 12 * 86400
         self.app.local.call.return_value = {'installed':{'expires_at':expires}}
         with patch('local_player.threading.Thread') as thread:
@@ -129,7 +158,7 @@ class LocalPlayerTests(unittest.TestCase):
     def test_soloist_update_rejects_active_playback_before_remote_apply(self):
         self.app.local_config.update(enabled=True, device='speaker')
         self.app.device = 'speaker'
-        self.app.local = Mock()
+        self.app.local.call = Mock()
         self.app.api.api.call.return_value = {'is_playing':True}
         route = '/api/host/soloist-update'
         with self.assertRaisesRegex(f.Failure, 'Spotify is playing'):
@@ -147,7 +176,7 @@ class LocalPlayerTests(unittest.TestCase):
         self.app.api.api.call.side_effect = lambda path, *_: (
             {'devices':[{'id':'speaker'}]} if path.endswith('/devices') else {'is_playing':False}
         )
-        self.app.local = Mock()
+        self.app.local.call = Mock()
         status = {'state':'stop'}
         self.app.local.call.side_effect = [f.Failure('Connection refused'), status]
         first = {'boot_id':'a'*36,'uptime':30}
@@ -176,7 +205,7 @@ class LocalPlayerTests(unittest.TestCase):
         self.app.api.api.call.side_effect = lambda path, *_: (
             {'devices': [{'id': 'speaker'}]} if path.endswith('/devices') else {'is_playing': False}
         )
-        self.app.local = Mock()
+        self.app.local.call = Mock()
         status = {'state': 'stop'}
         self.app.local.call.return_value = status
         with patch.object(self.app, 'start_session') as start:
@@ -190,7 +219,7 @@ class LocalPlayerTests(unittest.TestCase):
         self.app.local_config.update(enabled=True, device='speaker')
         self.app.db.execute("INSERT INTO songs(guest,uri,metadata,created,state) VALUES('guest','test','{}',0,'waiting')")
         self.app.db.commit()
-        self.app.local = Mock()
+        self.app.local.call = Mock()
         route = '/api/host/end-session'
         with self.assertRaises(f.Failure):
             self.app.action(self.sid, route, {'device':'other','confirm':True})
@@ -242,7 +271,7 @@ class LocalPlayerTests(unittest.TestCase):
         self.app.startup_pending = {'device':'speaker'}
         self.app.spotify_request_verification = {'deadline': 0}
         self.app.local_config.update(enabled=True, device='speaker')
-        self.app.local = Mock()
+        self.app.local.call = Mock()
         self.app.local.call.return_value = {'agent_version':9}
         with patch.object(self.app.api, 'call', side_effect=f.Failure('Unavailable')):
             result = self.app.action(self.sid, '/api/host/end-session', {'device':'speaker','confirm':True})

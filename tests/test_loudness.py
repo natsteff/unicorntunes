@@ -125,7 +125,7 @@ class LoudnessTests(unittest.TestCase):
 class LoudnessHostTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory();self.app=w.App(Path(self.temp.name),Mock())
-        self.app.local=Mock();self.sid,self.session=self.app.session('');self.session['host']=True
+        self.app.local.call=Mock();self.sid,self.session=self.app.session('');self.session['host']=True
     def tearDown(self):self.app.db.close();self.temp.cleanup()
 
     def test_host_only_and_incomplete_library_cannot_enable(self):

@@ -65,7 +65,8 @@ class WebTests(unittest.TestCase):
         with self.assertRaises(f.Failure):
             self.app.vote(self.sessions[2], 2)
 
-    def test_duplicate_and_three_request_cap(self):
+    def test_duplicate_and_configured_request_cap(self):
+        self.app.set_meta('player_waiting_limits', {self.app.device: 3})
         for uri in (A, B, C):
             self.app.submit(self.sessions[0], uri)
         with self.assertRaises(f.Failure):
@@ -74,6 +75,26 @@ class WebTests(unittest.TestCase):
         self.app.catalog[extra] = {'uri': extra}
         with self.assertRaises(f.Failure):
             self.app.submit(self.sessions[0], extra)
+
+    def test_waiting_limit_override_and_host_confirmation(self):
+        host, guest = self.sessions[:2]
+        self.app.sessions[host]['host'] = True
+        self.app.device = 'lounge'
+        self.assertEqual(self.app.waiting_request_limit(), {'limit':20,'source':'application default'})
+        self.app.action(host, '/api/host/player-waiting-limit', {'device':'lounge','waiting_limit':2})
+        self.assertEqual(self.app.waiting_request_limit(), {'limit':2,'source':'player'})
+        self.app.set_meta('active_gathering_profile', {'rules':{'waiting_limit':1}})
+        self.app.submit(host, A)
+        confirm = self.app.action(host, '/api/request', {'uri':B})['confirmation']
+        self.assertEqual(confirm, {'count':1,'limit':1})
+        self.assertEqual(len(self.app.queue(host)), 1)
+        self.app.action(host, '/api/request', {'uri':B,'approved_limit':confirm})
+        self.assertEqual(len(self.app.queue(host)), 2)
+        self.app.submit(guest, C)
+        extra = 'spotify:track:'+'d'*22
+        self.app.catalog[extra] = {'uri':extra}
+        with self.assertRaisesRegex(f.Failure, 'up to 1'):
+            self.app.submit(guest, extra, confirm)
 
     def test_guests_cannot_call_any_host_action(self):
         for route in ('devices', 'settings', 'pause', 'skip', 'remove', 'logout'):

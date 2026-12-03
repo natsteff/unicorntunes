@@ -177,6 +177,14 @@ function initializeHostDesk() {
             <p id="host-player-alias-status" role="status"></p>
           </form>
         </div>
+        <div class="host-card"><h4>Waiting request limit</h4>
+          <form id="host-player-waiting-limit" class="host-settings-form">
+            <label for="host-waiting-limit">Waiting requests per guest</label>
+            <input type="number" id="host-waiting-limit" min="1" max="1000">
+            <p class="muted">Leave blank to use the default of 20. A gathering can override this limit.</p>
+            <p id="host-waiting-limit-status" role="status"></p>
+          </form>
+        </div>
         <div class="host-card"><h4>Request blocklists</h4>
           <form id="host-player-blocklists" class="host-settings-form">
             <label for="host-blocked-tracks">Blocked tracks (one per line)</label>
@@ -398,10 +406,14 @@ function initializeHostDesk() {
         const background=current.background_music||{};
         const selected=$('devices').value||current.device;
         const name=$('devices').selectedOptions[0]?.dataset.name;
-        $('local-bind').hidden=!!selected&&current.local_player?.device===selected;
+        $('local-bind').hidden=!!selected&&!!localSettingsFor(selected,current);
+        if(typeof renderLocalPlayer==='function')renderLocalPlayer();
         $('host-editing-player').textContent=name?'Editing: '+name:'No player selected';
         renderGatheringProfiles(current);
         renderPlayerBlocklists(current, selectedDevice());
+        const limitDraft=waitingLimitEditor.draft();
+        if(document.activeElement!==waitingLimitInput||$('host-waiting-limit-status').dataset.scope!==selectedDevice())waitingLimitInput.value=(limitDraft?limitDraft.waiting_limit:current.player_waiting_limits?.[selectedDevice()])??'';
+        waitingLimitEditor.sync();
         renderPlayerCopy(current, selected);
         renderShortcutLinks(current, selected);
         shuffleControl.checked=shuffleAutosave.draft()?.enabled??(current.player_background_shuffle?.[selected]!==false);
@@ -604,6 +616,12 @@ function initializeHostDesk() {
     };
 
     const blockedTracks=$('host-blocked-tracks'), blockedArtists=$('host-blocked-artists');
+    const waitingLimitInput=$('host-waiting-limit');
+    const waitingLimitEditor=bindSettingsAutosave($('host-player-waiting-limit'),{
+        status:$('host-waiting-limit-status'),scope:selectedDevice,
+        read:()=>({device:selectedDevice(),waiting_limit:waitingLimitInput.value?waitingLimitInput.valueAsNumber:null}),
+        apply:value=>api('/api/host/player-waiting-limit',value)
+    });
     const blocklistStatus=$('host-blocklists-status');
     const blocklistEditor=bindSettingsAutosave($('host-player-blocklists'),{
         status:blocklistStatus,scope:selectedDevice,
@@ -865,7 +883,7 @@ function initializeHostDesk() {
     function renderVolumeControls(current){
         const option=current.host?$('devices').selectedOptions[0]:null;
         const device=option?.value||'';
-        const localLinked=!!device&&current.local_player?.enabled&&current.local_player.device===device;
+        const localLinked=!!device&&!!localSettingsFor(device,current)?.enabled;
         const changed=volumeDevice!==device||outputAvailable!==localLinked;
         $('host-volume-device').textContent=option?.dataset.name||'Choose a player in Playback.';
         if(changed){
@@ -904,7 +922,7 @@ function initializeHostDesk() {
         if(device===lastRunningDevice)return;
         lastRunningDevice=device;
         loadDevices();
-        if(current.local_player?.enabled&&current.local_player.device===device){
+        if(localSettingsFor(device,current)?.enabled){
             api('/api/host/output-volume-status',{device}).then(result=>{
                 if(state.device!==device||!state.enabled)return;
                 latestOutputByDevice.set(device,result);

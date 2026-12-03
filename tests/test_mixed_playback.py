@@ -64,7 +64,7 @@ class MixedPlaybackTests(unittest.TestCase):
         self.app=w.App(Path(self.temp.name),self.spotify)
         self.app.local_config.update(enabled=True,device='speaker')
         self.app.device='speaker';self.app.enabled=True
-        self.mpd=MPD(self.events,self.spotify);self.app.local=self.mpd
+        self.mpd=MPD(self.events,self.spotify);self.app.local.call=self.mpd.call
         self.app.db.execute('INSERT INTO local_tracks VALUES(?,?)',(LOCAL,json.dumps(SONG)));self.app.db.commit()
         self.sid,self.session=self.app.session('');self.session['host']=True
         self.app.catalog[SPOTIFY]=w.track(self.spotify.state['item'])
@@ -267,7 +267,7 @@ class MixedPlaybackTests(unittest.TestCase):
 
     def test_restart_preserves_local_ownership_but_disables_dispatch(self):
         self.start();f.private_write(Path(self.temp.name)/'settings.json',{'device':'speaker','accepting':True});self.app.db.close()
-        self.app=w.App(Path(self.temp.name),self.spotify);self.app.local=self.mpd
+        self.app=w.App(Path(self.temp.name),self.spotify);self.app.local.call=self.mpd.call
         self.assertIsNotNone(self.app.local_active);self.assertFalse(self.app.enabled)
         self.app.poll(force=True)
         self.assertEqual(self.app.now['uri'],LOCAL);self.assertFalse(self.app.enabled)

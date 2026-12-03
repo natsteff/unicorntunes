@@ -121,3 +121,10 @@
 }
 
 #share-destinations .buttons{justify-content:center;margin-bottom:16px}
+
+#queue-help { margin-block: 1rem; }
+#queue-flow { width: min(32rem, 92vw); }
+.queue-flow { list-style: none; padding: 0; }
+.queue-flow li { padding: .75rem; border: 1px solid currentColor; border-radius: .5rem; text-align: center; }
+.queue-flow li + li { margin-top: 1.5rem; position: relative; }
+.queue-flow li + li::before { content: "↓"; position: absolute; inset: auto 0 calc(100% + .1rem); }

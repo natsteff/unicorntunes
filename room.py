@@ -27,9 +27,9 @@ PRESETS = {
     'footer': [COPY['footer'], 'A little your taste. A little everyone else’s.', 'Everyone brings something to the mix.', 'The best nights have a little of everyone in them.']}
 DEFAULTS = {'copy': COPY, 'hide_eyebrow': False, 'fair_queue': True, 'theme': '', 'theme_searches': [], 'headline_accent': '',
             'block_explicit': False, 'max_minutes': 0, 'blocked_tracks': [], 'blocked_artists': [],
-            'repeat_minutes': 0, 'locations': {}, 'timezone': 'America/Chicago'}
+            'repeat_minutes': 0, 'waiting_limit': None, 'locations': {}, 'timezone': 'America/Chicago'}
 
-GATHERING_RULES = ('fair_queue', 'block_explicit', 'max_minutes', 'repeat_minutes', 'theme', 'theme_searches')
+GATHERING_RULES = ('fair_queue', 'block_explicit', 'max_minutes', 'repeat_minutes', 'theme', 'theme_searches', 'waiting_limit')
 BLOCKLISTS = ('blocked_tracks', 'blocked_artists')
 
 
@@ -45,6 +45,9 @@ def rule_settings(body, keys):
         elif key in ('max_minutes', 'repeat_minutes'):
             if type(value) is not int or not 0 <= value <= 1440:
                 raise f.Failure('Enter a whole number between 0 and 1440 minutes.')
+        elif key == 'waiting_limit':
+            if value is not None and (type(value) is not int or not 1 <= value <= 1000):
+                raise f.Failure('Enter a waiting request limit from 1 to 1000 or leave it blank.')
         elif key in (*BLOCKLISTS, 'theme_searches'):
             if not isinstance(value, list) or len(value) > 100:
                 raise f.Failure('Use at most 100 entries per list.')
@@ -206,6 +209,15 @@ class RoomFeatures(RequestHistory):
         active = self.meta('active_gathering_profile', {})
         return {key: active.get('rules', {}).get(key, self.room[key]) for key in GATHERING_RULES}
 
+    def waiting_request_limit(self):
+        override = self.gathering_rules()['waiting_limit']
+        if override is not None:
+            return {'limit': override, 'source': 'gathering'}
+        player = self.meta('player_waiting_limits', {}).get(self.device)
+        if player is not None:
+            return {'limit': player, 'source': 'player'}
+        return {'limit': 20, 'source': 'application default'}
+
     def player_blocklists(self, device):
         saved = self.meta('player_blocklists', {}).get(device)
         return saved if saved is not None else {key: self.room[key] for key in BLOCKLISTS}
@@ -308,7 +320,7 @@ class RoomFeatures(RequestHistory):
         row = self.db.execute('SELECT metadata FROM songs WHERE uri=? ORDER BY id DESC LIMIT 1', (uri,)).fetchone()
         return json.loads(row[0]) if row else None
 
-    def submit(self, sid, uri):
+    def submit(self, sid, uri, approved_limit=None):
         from local_player import LOCAL
         local = bool(LOCAL.fullmatch(str(uri)))
         if not f.TRACK.fullmatch(str(uri)) and not local:
@@ -320,8 +332,8 @@ class RoomFeatures(RequestHistory):
         favorite = self.db.execute('SELECT metadata FROM favorites WHERE uri=?', (uri,)).fetchone()
         song = self.catalog.get(uri) or (json.loads(favorite[0]) if favorite else self.history_track(uri))
         if local:
-            indexed = self.db.execute('SELECT metadata FROM local_tracks WHERE uri=?', (uri,)).fetchone()
-            song = json.loads(indexed[0]) if indexed else None
+            indexed = None if self.player_index_needs_scan(self.local) else self.indexed_tracks(uri=uri).fetchone()
+            song = json.loads(indexed['metadata']) if indexed else None
             if song and self.local_config.get('normalization_enabled'):
                 if not self.local.call('loudness_check',uri=uri,target=self.local_config.get('loudness_target',-14),reference=self.local_config.get('normalized_volume',100)).get('ready'):
                     raise f.Failure('This file is waiting for loudness analysis. Scan the local library and request it once analyzed.')
@@ -331,8 +343,13 @@ class RoomFeatures(RequestHistory):
         if self.db.execute("SELECT id FROM songs WHERE uri=? AND state NOT IN ('past','removed')", (uri,)).fetchone():
             raise f.Failure('Already requested. Give it a vote instead.')
         guest = self.guest_id(sid)
-        if self.db.execute("SELECT count(*) FROM songs WHERE guest=? AND state='waiting'", (guest,)).fetchone()[0] >= 3:
-            raise f.Failure('You can have up to three waiting requests.')
+        waiting = self.db.execute("SELECT count(*) FROM songs WHERE guest=? AND state='waiting'", (guest,)).fetchone()[0]
+        limit = self.waiting_request_limit()['limit']
+        if waiting >= limit:
+            if not self.sessions.get(sid, {}).get('host'):
+                raise f.Failure(f'You can have up to {limit} waiting requests.')
+            if approved_limit != {'count': waiting, 'limit': limit}:
+                return {'confirmation': {'count': waiting, 'limit': limit}}
         gathering = self.meta('gathering')
         first = not self.db.execute("SELECT 1 FROM songs WHERE guest=? AND gathering=? AND state!='removed'", (guest, gathering)).fetchone()
         name = self.guest_name(guest)
@@ -592,7 +609,7 @@ class RoomFeatures(RequestHistory):
             uri = song.get('uri') or ''
             if uri not in eligibility:
                 local = bool(LOCAL.fullmatch(uri))
-                indexed = local and self.db.execute('SELECT 1 FROM local_tracks WHERE uri=?', (uri,)).fetchone()
+                indexed = local and self.indexed_tracks(uri=uri).fetchone()
                 eligibility[uri] = bool(f.TRACK.fullmatch(uri) or indexed), local
             eligible, local = eligibility[uri]
             song['requestable'] = eligible and (not local or self.local_bound())
@@ -664,10 +681,14 @@ class RoomFeatures(RequestHistory):
                     if not use_main and custom_welcome else self.room.get('headline_accent', '') if use_main else player_name or '',
                 'soloist_update_schedule': self.meta('soloist_update_schedule', {}) if host else {},
                 'background_music': self.background_state() if self.sessions.get(sid, {}).get('host') else None, 'now': now, 'profile': {'name': profile['name'] if profile else SHY, 'named': bool(profile and profile['named'])},
-                'local_player': dict(self.local_config, count=self.db.execute('SELECT count(*) FROM local_tracks').fetchone()[0]) if self.sessions.get(sid, {}).get('host') else None,
+                'local_player': self.local_connection_state(self.local) if host else None,
+                'local_players': {p.config['device']:self.local_connection_state(p)
+                                  for p in [self.primary_local, *self.additional_locals.values()] if p.config.get('device')} if host else {},
                 'room': dict(self.room, **self.gathering_rules()),
                 'gathering_profiles': self.meta('gathering_profiles', {}) if host else {},
                 'active_gathering': self.meta('active_gathering_profile', {}) if host else {},
+                'waiting_request_limit': self.waiting_request_limit(),
+                'player_waiting_limits': self.meta('player_waiting_limits', {}) if host else {},
                 'player_blocklists': self.meta('player_blocklists', {}) if host else {},
                 'version': os.environ.get('UNICORNTUNES_VERSION', '0.3.0-dev'),
                 'spotify_upcoming': self.spotify_upcoming, 'play_id': current['id'] if current else None,
@@ -730,8 +751,8 @@ class RoomFeatures(RequestHistory):
             else:
                 from local_player import LOCAL
                 if LOCAL.fullmatch(str(uri)):
-                    row = self.db.execute('SELECT metadata FROM local_tracks WHERE uri=?', (uri,)).fetchone()
-                    song = json.loads(row[0]) if row else self.catalog.get(uri)
+                    row = self.indexed_tracks(uri=uri).fetchone()
+                    song = json.loads(row['metadata']) if row else self.catalog.get(uri)
                 elif f.TRACK.fullmatch(str(uri)):
                     song = self.catalog.get(uri) or self.history_track(uri)
                 else:
@@ -772,6 +793,13 @@ class RoomFeatures(RequestHistory):
                 aliases.pop(device, None)
             self.set_meta('player_aliases', aliases)
             return {'name': aliases.get(device, names[device])}
+        elif route == '/api/host/player-waiting-limit':
+            device = body.get('device')
+            if not isinstance(device, str) or not device or len(device) > 200:
+                raise f.Failure('Choose a playback device first.')
+            saved = self.meta('player_waiting_limits', {})
+            saved[device] = rule_settings(body, ('waiting_limit',)).get('waiting_limit')
+            self.set_meta('player_waiting_limits', saved)
         elif route == '/api/host/player-blocklists':
             device = body.get('device')
             if not isinstance(device, str) or not device or len(device) > 200:

@@ -44,10 +44,16 @@ docker compose exec foxtunes sh -c 'ssh-keyscan -t ed25519 PLAYER_ADDRESS > /dat
 docker compose exec foxtunes ssh-keygen -lf /data/local-player.candidate
 ```
 
-Compare the fingerprints. Only if they match:
+Compare the fingerprints. Only if they match and this is the first player:
 
 ```sh
 docker compose exec foxtunes mv /data/local-player.candidate /data/local-player.known_hosts
+```
+
+When adding a second player, keep the first player’s entry. After verifying the second fingerprint, append its candidate instead of replacing the file. If replacing a key for an existing address, remove only the entry for that address before appending the verified key.
+
+```sh
+docker compose exec foxtunes sh -c 'cat /data/local-player.candidate >> /data/local-player.known_hosts && rm /data/local-player.candidate'
 ```
 
 For a nonstandard SSH port add `-p PORT` to `ssh-keyscan`. A changed address may require pinning its host key under the new address again; verify the fingerprint each time.
@@ -55,6 +61,8 @@ For a nonstandard SSH port add `-p PORT` to `ssh-keyscan`. A changed address may
 ## 4. Test from the host desk
 
 Open `/host`, sign in, and expand **Local music player**. Enter the playback device's address, audio username and SSH port. Select the matching Spotify playback device, enable the connection, and save. Press **Test connection**, then **Scan library changes**. Successful results show MPD's state and an indexed track count.
+
+Repeat for each managed player by choosing it in **Playback** before editing its connection. Connections and local library indexes are saved per player. Powering on either linked player can start the shared session when the room is idle. A second player that powers on during playback leaves the session in place. Use **Move session** in Playback to switch deliberately. Finish or remove outstanding local requests before moving.
 
 Prefer a stable hostname or DHCP reservation. Connection settings and keys persist in `/data`; the Mac is not required for normal operation. Back up that volume securely.
 

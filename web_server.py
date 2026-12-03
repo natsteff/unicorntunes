@@ -639,6 +639,10 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
     def start_session(self, device, accepting, *, local_status=None, gathering_background=False, devices=None):
         if self.startup_pending:
             raise f.Failure('Wait for the current startup check or stop it before starting another session.')
+        if self.device and self.device != device and self.db.execute(
+            "SELECT 1 FROM songs WHERE uri LIKE 'local:%' AND state IN ('waiting','sending','accepted','queued','uncertain')"
+        ).fetchone():
+            raise f.Failure('Finish or remove outstanding local requests before moving to another player.')
         self.enabled = False
         self.shuffle_disable_retry = None
         self.background_armed = False
@@ -657,14 +661,15 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
             self.set_meta('player_names', dict(names, **{device:selected['name']}))
         if self.local_active:
             self.stop_local_owned()
-        elif self.local_config.get('enabled') and self.local_config.get('device') == device:
-            status = local_status if local_status is not None else self.local.call('status')
+        provider = self.linked_player(device)
+        if provider and provider.config.get('enabled'):
+            status = local_status if local_status is not None else provider.call('status')
             if status.get('state') in ('play', 'pause'):
                 raise f.Failure('MPD is active outside this session. Stop it before starting Spotify.')
         seed_local = next((r for r in self.queue('') if r['state']=='waiting'), None)
         current = self.api.call('/me/player') if seed_local and seed_local['uri'].startswith('local:') else None
         if current is not None and not current.get('is_playing'):
-            if self.local_config.get('device') != device:
+            if not provider or not provider.config.get('enabled'):
                 raise f.Failure('Choose the Spotify device linked to the local player.')
             self.device, self.accepting = device, accepting
             self.start_local_request(seed_local, current)
@@ -938,8 +943,10 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
         if handled is not None:
             return handled
         if route == '/api/request':
-            self.limit(('submit', sid), 6)
-            self.submit(sid, body.get('uri'))
+            self.limit(('submit', sid), 60 if self.sessions.get(sid, {}).get('host') else 30)
+            result = self.submit(sid, body.get('uri'), body.get('approved_limit'))
+            if result is not None:
+                return result
         elif route == '/api/vote':
             self.limit(('vote', sid), 30)
             self.vote(sid, int(body['id']))

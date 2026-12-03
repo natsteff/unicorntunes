@@ -134,9 +134,9 @@ class BackgroundTests(unittest.TestCase):
         self.app.db.commit()
         self.app.submit(self.sid,fixtures.LOCAL)
         self.app.poll(True)
-        self.app.local.state['progress_ms']=59000
+        self.mpd.state['progress_ms']=59000
         self.app.poll(True)
-        self.app.local.state['state']='stop'
+        self.mpd.state['state']='stop'
         self.events.clear()
         self.app.poll(True)
         self.assertTrue(any(e[0]=='spotify' and e[3]=={'context_uri':CONTEXT} for e in self.events if len(e)>3))
@@ -450,11 +450,11 @@ class BackgroundTests(unittest.TestCase):
         self.app.db.commit()
         self.app.submit(self.sid,fixtures.LOCAL)
         self.app.poll(True)
-        self.app.local.state.update(state='pause',agent_version=6)
+        self.mpd.state.update(state='pause',agent_version=6)
         with self.assertRaisesRegex(f.Failure,'agent 7'):
             self.app.action(self.sid,'/api/host/resume',{})
         self.assertNotIn(('mpd','resume'),self.events)
-        self.app.local.state['agent_version']=7
+        self.mpd.state['agent_version']=7
         self.app.action(self.sid,'/api/host/resume',{})
         self.assertIn(('mpd','resume'),self.events)
         self.assertFalse(self.app.enabled)

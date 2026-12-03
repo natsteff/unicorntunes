@@ -78,11 +78,14 @@ class RemoteMPD:
 class LocalPlayback:
     def local_init(self):
         path=self.data/'local-player.json'
-        self.local_config=f.load(path) if path.exists() else {'enabled':False,'host':'','user':'','port':22,'device':'','volume':50}
-        if self.local_config.get('loudness_method')!='cached-volume-v1':
-            self.local_config.update(normalization_enabled=False,loudness_method='cached-volume-v1')
-            if path.exists():f.private_write(path,self.local_config)
-        self.local=RemoteMPD(self.data,self.local_config)
+        self.primary_local_config=f.load(path) if path.exists() else {'enabled':False,'host':'','user':'','port':22,'device':'','volume':50}
+        if self.primary_local_config.get('loudness_method')!='cached-volume-v1':
+            self.primary_local_config.update(normalization_enabled=False,loudness_method='cached-volume-v1')
+            if path.exists():f.private_write(path,self.primary_local_config)
+        self.primary_local = RemoteMPD(self.data, self.primary_local_config)
+        self.additional_locals = {device: RemoteMPD(self.data, config)
+                                  for device, config in self.meta('additional_local_players', {}).items()}
+        self.db.execute('CREATE TABLE IF NOT EXISTS player_local_tracks(device TEXT, uri TEXT, metadata TEXT NOT NULL, PRIMARY KEY(device,uri))')
         self.db.execute('CREATE TABLE IF NOT EXISTS local_tracks(uri TEXT PRIMARY KEY,metadata TEXT NOT NULL)')
         self.db.execute('CREATE TABLE IF NOT EXISTS local_art(uri TEXT PRIMARY KEY, mime TEXT, data BLOB, updated REAL)')
         self.db.commit()
@@ -99,8 +102,67 @@ class LocalPlayback:
         self.soloist_session_check = None
         self.soloist_status_due = 0
         self.boot_probe = None
-        self.boot_probe_due = 0
+        self.boot_probe_devices = {}
         self.artist_catalog_cache = {}
+
+    def linked_player(self, device):
+        if device and self.primary_local_config.get('device') == device:
+            return self.primary_local
+        return self.additional_locals.get(device)
+
+    @property
+    def local(self):
+        return self.linked_player(self.device) or self.primary_local
+
+    @property
+    def local_config(self):
+        return self.local.config
+
+    def persist_local_connection(self, config, *, replace=False):
+        device = config.get('device')
+        primary_device = self.primary_local_config.get('device')
+        provider = self.linked_player(device)
+        if not primary_device or device == primary_device:
+            f.private_write(self.data / 'local-player.json', config)
+            self.primary_local_config = config
+            if replace:
+                self.primary_local = RemoteMPD(self.data, config)
+            else:
+                self.primary_local.config = config
+        else:
+            saved = self.meta('additional_local_players', {})
+            saved[device] = config
+            self.set_meta('additional_local_players', saved)
+            if replace or provider is None:
+                self.additional_locals[device] = RemoteMPD(self.data, config)
+            else:
+                provider.config = config
+
+    def indexed_tracks(self, device=None, uri=None):
+        device = device or self.local_config.get('device')
+        if device == self.primary_local_config.get('device'):
+            return self.db.execute('SELECT uri,metadata FROM local_tracks WHERE (? IS NULL OR uri=?) ORDER BY uri', (uri,uri))
+        return self.db.execute('SELECT uri,metadata FROM player_local_tracks WHERE device=? AND (? IS NULL OR uri=?) ORDER BY uri',
+                               (device,uri,uri))
+
+    def local_connection_state(self, provider):
+        return dict(provider.config, count=sum(1 for _ in self.indexed_tracks(provider.config.get('device'))))
+
+    def player_index_needs_scan(self, provider):
+        if provider is self.primary_local:
+            return self.meta('local_index_needs_scan', False)
+        return provider.config.get('device') in self.meta('player_indexes_need_scan', [])
+
+    def set_player_index_scan(self, device, needed):
+        if device == self.primary_local_config.get('device'):
+            self.set_meta('local_index_needs_scan', needed)
+        else:
+            devices = set(self.meta('player_indexes_need_scan', []))
+            if needed:
+                devices.add(device)
+            else:
+                devices.discard(device)
+            self.set_meta('player_indexes_need_scan', sorted(devices))
 
     def player_display_name(self, device=None):
         device = self.device if device is None else device
@@ -110,15 +172,17 @@ class LocalPlayback:
     def local_bound(self):
         return bool(self.local_config.get('enabled') and self.device and self.local_config.get('device')==self.device)
 
-    def scan_local(self):
-        if not self.local_config.get('enabled'):raise f.Failure('Enable and configure the local player first.')
-        self.local.call('scan')
+    def scan_local(self, provider=None):
+        provider = provider or self.local
+        device = provider.config.get('device')
+        if not provider.config.get('enabled'):raise f.Failure('Enable and configure the local player first.')
+        provider.call('scan')
         for _ in range(20):
-            player_status=self.local.call('status')
+            player_status=provider.call('status')
             if not player_status.get('updating'):break
             time.sleep(.25)
         else:raise f.Failure('Local library scan is still running; try again shortly.')
-        result=self.local.call('library')
+        result=provider.call('library')
         songs=result.get('items',[])
         if not isinstance(songs,list) or len(songs)>1000:raise f.Failure('Local library must contain at most 1000 indexed tracks.')
         cleaned=[]
@@ -128,26 +192,31 @@ class LocalPlayback:
         with self.db:
             self.db.execute('DELETE FROM local_art')
             self.art_errors.clear()
-            self.db.execute('DELETE FROM local_tracks')
-            self.db.executemany('INSERT INTO local_tracks VALUES(?,?)',[(s['uri'],json.dumps(s)) for s in cleaned])
-        self.set_meta('local_index_needs_scan', False)
+            if provider is self.primary_local:
+                self.db.execute('DELETE FROM local_tracks')
+                self.db.executemany('INSERT INTO local_tracks VALUES(?,?)', [(s['uri'],json.dumps(s)) for s in cleaned])
+            else:
+                self.db.execute('DELETE FROM player_local_tracks WHERE device=?', (device,))
+                self.db.executemany('INSERT INTO player_local_tracks VALUES(?,?,?)',
+                                    [(device,s['uri'],json.dumps(s)) for s in cleaned])
+        self.set_player_index_scan(device, False)
         self.local_error=''
         response={'count':len(cleaned)}
         try:
             if player_status.get('agent_version',0)<6:raise f.Failure('Update the Unicorn Player agent to v0.7.0 before cached analysis. No old copy job was started.')
-            response['loudness']=self.local.call('loudness_start',target=self.local_config.get('loudness_target',-14))
+            response['loudness']=provider.call('loudness_start',target=provider.config.get('loudness_target',-14))
         except f.Failure as error:response['loudness_error']=str(error)
         return response
 
-    def local_search(self,query,offset,limit):
+    def local_search(self,query,offset,limit,device=None):
         terms=query.get('q',[''])[0].strip().casefold().split()
         title=query.get('track',[''])[0].strip().casefold();artist=query.get('artist',[''])[0].strip().casefold()
         album=query.get('album',[''])[0].strip().casefold();year=query.get('year',[''])[0].strip()
         exact=query.get('exact',['0'])[0]=='1'
         if exact and not title:raise f.Failure('Enter a title for exact matching.')
         matches=[]
-        for row in self.db.execute('SELECT metadata FROM local_tracks ORDER BY uri'):
-            song=json.loads(row[0]);name=song.get('name','').casefold()
+        for row in self.indexed_tracks(device):
+            song=json.loads(row['metadata']);name=song.get('name','').casefold()
             hay=' '.join(str(song.get(k,'')) for k in ('name','artists','album','year')).casefold()
             if any(t not in hay for t in terms):continue
             if title and (name!=title if exact else title not in name):continue
@@ -173,20 +242,21 @@ class LocalPlayback:
         with self.lock:
             if not LOCAL.fullmatch(uri) or not self.local_config.get('enabled'):
                 raise LookupError('Local artwork unavailable.')
-            if not self.db.execute('SELECT 1 FROM local_tracks WHERE uri=?',(uri,)).fetchone():
+            if self.player_index_needs_scan(self.local) or not self.indexed_tracks(uri=uri).fetchone():
                 raise LookupError('Local file not indexed.')
-            cached = self.db.execute('SELECT * FROM local_art WHERE uri=?',(uri,)).fetchone()
+            provider = self.local
+            cache_key = uri if provider is self.primary_local else provider.config['device'] + ':' + uri
+            cached = self.db.execute('SELECT * FROM local_art WHERE uri=?',(cache_key,)).fetchone()
             if cached and (cached['data'] or time.time()-cached['updated'] < 300):
                 return cached['mime'], bytes(cached['data'])
-            provider = self.local
-        failed = self.art_errors.get(uri)
+        failed = self.art_errors.get(cache_key)
         if failed and time.monotonic() < failed[0]:
             raise f.Failure(failed[1])
         try: result = provider.call('picture', uri=uri)
         except f.Failure as error:
             with self.lock:
                 if len(self.art_errors)>=256:self.art_errors.pop(next(iter(self.art_errors)))
-                self.art_errors[uri]=(time.monotonic()+30,str(error))
+                self.art_errors[cache_key]=(time.monotonic()+30,str(error))
             raise
         encoded = result.get('data', '')
         if not isinstance(encoded, str) or len(encoded) > (MAX_ART+2)//3*4:
@@ -197,32 +267,32 @@ class LocalPlayback:
         if raw and (not mime or len(raw)>MAX_ART): raise f.Failure('Unsupported local artwork.')
         if raw:
             mime, raw = artwork_thumbnail(raw)
-        self.art_errors.pop(uri, None)
+        self.art_errors.pop(cache_key, None)
         with self.lock, self.db:
             size = self.db.execute('SELECT coalesce(sum(length(data)),0) FROM local_art').fetchone()[0]
             while size + len(raw) > 64*1024*1024:
                 old = self.db.execute('SELECT uri,length(data) FROM local_art ORDER BY updated LIMIT 1').fetchone()
                 if not old: break
                 self.db.execute('DELETE FROM local_art WHERE uri=?',(old[0],));size-=old[1]
-            self.db.execute('INSERT OR REPLACE INTO local_art VALUES(?,?,?,?)',(uri,mime,raw,time.time()))
+            self.db.execute('INSERT OR REPLACE INTO local_art VALUES(?,?,?,?)',(cache_key,mime,raw,time.time()))
         return mime, raw
 
-    def apply_local_volume(self, volume):
+    def apply_local_volume(self, volume, provider=None):
         if type(volume) is not int or not 0 <= volume <= 100:
             raise f.Failure('Local volume must be a whole number from 0 to 100.')
-        if self.local_active:
+        provider = provider or self.local
+        live = bool(self.local_active and provider is self.local)
+        if live:
             self.owned_local_status()
             options={'volume':volume}
-            if self.local_config.get('normalization_enabled'):options.update(normalize=True,target=self.local_config.get('loudness_target',-14))
-            result = self.local.call('volume', **options)
+            if provider.config.get('normalization_enabled'):options.update(normalize=True,target=provider.config.get('loudness_target',-14))
+            result = provider.call('volume', **options)
             if result.get('volume') != volume: raise f.Failure('MPD did not confirm the requested volume.')
-        key='normalized_volume' if self.local_config.get('normalization_enabled') else 'volume'
-        config = dict(self.local_config, **{key:volume})
-        f.private_write(self.data/'local-player.json', config)
-        self.local_config=config
-        self.local.config=config
-        response={'volume':volume,'live':bool(self.local_active)}
-        if self.local_active and self.local_config.get('normalization_enabled') and 'applied_volume' in result:
+        key='normalized_volume' if provider.config.get('normalization_enabled') else 'volume'
+        config = dict(provider.config, **{key:volume})
+        self.persist_local_connection(config)
+        response={'volume':volume,'live':live}
+        if live and provider.config.get('normalization_enabled') and 'applied_volume' in result:
             response['applied_volume']=result['applied_volume']
         return response
 
@@ -283,9 +353,10 @@ class LocalPlayback:
             if current.get('is_playing') and actual != device:
                 report('Spotify is playing on another device. Use the Host Desk to move it.', True)
                 return
-            if self.local_config.get('device') == device:
+            provider = self.linked_player(device)
+            if provider:
                 try:
-                    local_status = self.local.call('status')
+                    local_status = provider.call('status')
                 except f.Failure:
                     report(f'{self.player_display_name(device)} booted. Waiting for local playback to be ready.')
                     return
@@ -325,7 +396,7 @@ class LocalPlayback:
         probe = self.boot_probe
         if probe and 'result' in probe:
             self.boot_probe = None
-            if probe['connection'] is self.local and probe['device'] == self.local_config.get('device'):
+            if probe['connection'] is self.linked_player(probe['device']):
                 self.update_shutdown_probe(probe['device'], probe['result'])
                 if probe['result'].get('upgrade_required'):
                     self.update_boot_status(probe['device'], '', 'Playback helper update needed.')
@@ -336,14 +407,19 @@ class LocalPlayback:
                     self.handle_player_boot(probe['device'], snapshot)
             probe = None
         due = time.monotonic()
-        device = self.local_config.get('device')
-        if probe or due < self.boot_probe_due or not device or not self.local_config.get('enabled'):
+        if probe:
             return
+        providers = [self.primary_local, *self.additional_locals.values()]
+        ready = [p for p in providers if p.config.get('enabled') and p.config.get('device')
+                 and self.boot_probe_devices.get(p.config['device'], 0) <= due]
+        if not ready:
+            return
+        connection = min(ready, key=lambda p: self.boot_probe_devices.get(p.config['device'], 0))
+        device = connection.config['device']
         shutdown = self.meta('shutdown_progress', {}).get(device, {})
         boot = self.meta('boot_start_status', {}).get(device, {})
         awaiting_readiness = boot.get('boot_id') and not boot.get('consumed')
-        self.boot_probe_due = due + (2 if shutdown.get('phase') == 'waiting' else 5 if awaiting_readiness else 15)
-        connection = self.local
+        self.boot_probe_devices[device] = due + (2 if shutdown.get('phase') == 'waiting' else 5 if awaiting_readiness else 15)
         probe = {'device':device, 'connection':connection}
         self.boot_probe = probe
 
@@ -404,7 +480,7 @@ class LocalPlayback:
                                 [(key,json.dumps(value)) for key, value in settings.items()])
         self.local_active = self.now = self.observed_device = None
         self.spotify_upcoming = {'items':[], 'updated':0, 'error':''}
-        self.boot_probe_due = 0
+        self.boot_probe_devices.pop(device, None)
         self.reason, self.error = 'Handoff stopped by host.', ''
         self.request_playback_refresh()
         return result
@@ -587,13 +663,14 @@ class LocalPlayback:
     def local_action(self,sid,route,body):
         if route == '/api/host/playback-helper':
             device = body.get('device')
-            if not device or not self.local_config.get('enabled') or device != self.local_config.get('device'):
+            provider = self.linked_player(device)
+            if not provider or not provider.config.get('enabled'):
                 raise f.Failure('Link this player to a Unicorn Player before checking its playback helper.')
-            status = self.local.call('status')
+            status = provider.call('status')
             version = status.get('agent_version')
             ready = type(version) is int and version >= 9
             if ready:
-                self.boot_probe_due = 0
+                self.boot_probe_devices.pop(device, None)
                 previous = self.meta('boot_start_status', {}).get(device, {})
                 if not previous.get('boot_id'):
                     self.update_boot_status(device, '', 'Playback helper is ready for power-on start.')
@@ -623,7 +700,8 @@ class LocalPlayback:
             return result
         if route in ('/api/host/output-volume', '/api/host/output-volume-status'):
             device = body.get('device')
-            if not device or not self.local_config.get('enabled') or device != self.local_config.get('device'):
+            provider = self.linked_player(device)
+            if not provider or not provider.config.get('enabled'):
                 raise f.Failure('Link this player in Player settings before controlling its output.')
             if route.endswith('-status'):
                 action, options = 'output_volume_status', {}
@@ -633,20 +711,25 @@ class LocalPlayback:
                     raise f.Failure('Output level must be a whole number from 0 to 100.')
                 action, options = 'output_volume_set', {'volume':volume, 'sink':body.get('sink')}
             try:
-                return self.local.call(action, **options)
+                return provider.call(action, **options)
             except f.Failure as error:
                 if 'Unknown action' in str(error):
                     raise f.Failure('Update the restricted playback-device agent to enable output volume.') from error
                 raise
         if route=='/api/host/player-diagnostics':
-            if not self.local_config.get('enabled'):raise f.Failure('Configure the playback-device connection first.')
-            result=self.local.call('soloist_status')
+            device = body.get('device') or self.device
+            provider = self.linked_player(device)
+            if not provider or not provider.config.get('enabled'):
+                raise f.Failure('Configure the playback-device connection first.')
+            result=provider.call('soloist_status')
             devices=self.api.call('/me/player/devices').get('devices',[])
-            selected=next((d for d in devices if d.get('id')==self.device),None)
+            selected=next((d for d in devices if d.get('id')==device),None)
             result['spotify_device_available']=bool(selected and not selected.get('is_restricted'))
             result['spotify_device_active']=bool(selected and selected.get('is_active'))
             return result
         if route=='/api/host/player-restart':
+            if body.get('device') and body['device'] != self.device:
+                raise f.Failure('Restart is available for the current session player.')
             if not self.local_bound():raise f.Failure('Select the Spotify device linked to this playback-device connection.')
             if self.local_active:raise f.Failure('Finish or stop the local track before restarting Soloist.')
             if self.db.execute("SELECT 1 FROM songs WHERE state IN ('sending','accepted','queued','uncertain')").fetchone():
@@ -655,33 +738,50 @@ class LocalPlayback:
             self.reason='Soloist recovery requested. Refresh devices and start the session after it returns.'
             self.error='';self.next_poll=0
             return self.local.call('soloist_restart')
-        if route=='/api/host/loudness-status':return self.local.call('loudness_status',target=self.local_config.get('loudness_target',-14),reference=self.local_config.get('normalized_volume',100))
-        if route=='/api/host/loudness-start':
-            if self.local.call('status').get('agent_version',0)<6:raise f.Failure('Update the playback-device agent to v0.7.0 before starting cached analysis.')
+        if route in ('/api/host/local-volume', '/api/host/loudness-status', '/api/host/loudness-start',
+                     '/api/host/loudness-cancel', '/api/host/loudness-config'):
+            device = body.get('device')
+            provider = self.linked_player(device) if device else self.local
+            if provider is None:
+                raise f.Failure('Save a connection for this player first.')
+            config = provider.config
+            if route.endswith('/local-volume'):
+                return self.apply_local_volume(body.get('volume'), provider)
+            if route.endswith('/loudness-status'):
+                return provider.call('loudness_status', target=config.get('loudness_target',-14),
+                                     reference=config.get('normalized_volume',100))
+            if route.endswith('/loudness-cancel'):
+                return provider.call('loudness_cancel')
             from local_loudness import validate_target
-            return self.local.call('loudness_start',target=validate_target(body.get('target',-14)))
-        if route=='/api/host/loudness-cancel':return self.local.call('loudness_cancel')
-        if route=='/api/host/loudness-config':
-            if 'device' in body and body['device'] != self.local_config.get('device'):
-                raise f.Failure('The linked player changed. Select the linked player and try again.')
-            if self.local_active:raise f.Failure('Finish local playback before changing loudness mode.')
-            from local_loudness import validate_target
-            enabled=body.get('enabled') is True
-            target=validate_target(body.get('target',-14))
-            volume=body.get('volume',100)
-            if type(volume) is not int or not 0<=volume<=100:raise f.Failure('Output level must be between 0 and 100.')
+            target = validate_target(body.get('target',-14))
+            if route.endswith('/loudness-start'):
+                if provider.call('status').get('agent_version',0)<6:
+                    raise f.Failure('Update the playback-device agent to v0.7.0 before starting cached analysis.')
+                return provider.call('loudness_start', target=target)
+            if self.local_active and provider is self.local:
+                raise f.Failure('Finish local playback before changing loudness mode.')
+            enabled = body.get('enabled') is True
+            volume = body.get('volume',100)
+            if type(volume) is not int or not 0<=volume<=100:
+                raise f.Failure('Output level must be between 0 and 100.')
             if enabled:
-                status=self.local.call('loudness_status',target=target,reference=volume)
-                if status.get('method')!='cached-volume-v1':raise f.Failure('Update the playback-device agent for cached-volume analysis.')
-                if not status.get('ready'):raise f.Failure('Analyze at least one local file before enabling cached-volume playback. Unanalyzed files remain unavailable until scanned.')
-            config=dict(self.local_config,normalization_enabled=enabled,loudness_target=target,normalized_volume=volume,loudness_method='cached-volume-v1')
-            f.private_write(self.data/'local-player.json',config)
-            self.local_config=config;self.local.config=config
+                status = provider.call('loudness_status', target=target, reference=volume)
+                if status.get('method')!='cached-volume-v1':
+                    raise f.Failure('Update the playback-device agent for cached-volume analysis.')
+                if not status.get('ready'):
+                    raise f.Failure('Analyze at least one local file before enabling cached-volume playback. Unanalyzed files remain unavailable until scanned.')
+            self.persist_local_connection(dict(config, normalization_enabled=enabled, loudness_target=target,
+                                               normalized_volume=volume, loudness_method='cached-volume-v1'))
             return {'enabled':enabled,'volume':volume,'target':target}
-        if route=='/api/host/local-volume':return self.apply_local_volume(body.get('volume'))
         if route=='/api/host/local-config':
-            if self.local_active:raise f.Failure('Stop or finish local playback before changing its connection.')
-            config=dict(self.local_config,**{'enabled':bool(body.get('enabled')),'host':str(body.get('host','')).strip(),
+            device = str(body.get('device',''))
+            if not device or len(device) > 200:
+                raise f.Failure('Choose the matching Spotify playback device.')
+            if self.local_active and (device == self.device or not self.primary_local_config.get('device')):
+                raise f.Failure('Stop or finish local playback before changing its connection.')
+            provider = self.linked_player(device)
+            previous = provider.config if provider else {'loudness_method':'cached-volume-v1', 'normalization_enabled':False}
+            config=dict(previous,**{'enabled':bool(body.get('enabled')),'host':str(body.get('host','')).strip(),
                     'user':str(body.get('user','')).strip(),'port':int(body.get('port',22)),
                     'device':str(body.get('device','')),'volume':int(body.get('volume',50))})
             if not 1<=config['port']<=65535 or not 0<=config['volume']<=100:raise f.Failure('Invalid port or local volume.')
@@ -690,14 +790,18 @@ class LocalPlayback:
                 if not config['device']:raise f.Failure('Select the matching Spotify playback device before binding local playback.')
             if config.get('normalization_enabled'):
                 config['normalized_volume']=int(body.get('volume',100))
-                config['volume']=self.local_config.get('volume',50)
-            if any(config.get(key) != self.local_config.get(key) for key in ('host', 'user', 'port', 'device')):
-                self.set_meta('local_index_needs_scan', True)
-            f.private_write(self.data/'local-player.json',config)
-            self.local_config=config;self.local=RemoteMPD(self.data,config)
+                config['volume']=previous.get('volume',50)
+            self.persist_local_connection(config, replace=True)
+            if any(config.get(key) != previous.get(key) for key in ('host','user','port','device')):
+                self.set_player_index_scan(device, True)
+            self.boot_probe_devices.pop(device, None)
             return {'ok':True}
-        if route=='/api/host/local-scan':return self.scan_local()
-        if route=='/api/host/local-test':return self.local.call('status')
+        if route in ('/api/host/local-scan','/api/host/local-test'):
+            device = body.get('device')
+            provider = self.linked_player(device) if device else self.local
+            if not provider or not provider.config.get('enabled'):
+                raise f.Failure('Save a connection for this player first.')
+            return self.scan_local(provider) if route.endswith('-scan') else provider.call('status')
         return None
 
     def find_artists(self, text, offset):
@@ -822,8 +926,9 @@ class LocalPlayback:
         if source not in ('all', 'spotify', 'local') or not 0 <= offset <= 1000000 or limit not in (10, 20, 30):
             raise ValueError('Invalid search source or page.')
         device = query.get('player', [''])[0]
-        if device and ((not host and device != self.device) or source != 'local' or not self.local_config.get('enabled')
-                       or self.local_config.get('device') != device):
+        provider = self.linked_player(device) if device else self.local
+        if device and ((not host and device != self.device) or source != 'local' or not provider
+                       or not provider.config.get('enabled')):
             raise f.Failure('No local library is linked to this player.')
         mode = query.get('mode', [''])[0]
         if mode not in ('', 'track', 'artist'):
@@ -844,9 +949,9 @@ class LocalPlayback:
             raise ValueError('Enter search text, or choose Local files to browse the library.')
         text, exact = search_options(query) if not blank else ('', None)
         items, local_total, warning = [], 0, ''
-        index_ready = self.local_config.get('enabled') and not self.meta('local_index_needs_scan', False)
-        if source != 'spotify' and index_ready:
-            items, local_total = self.local_search(query, offset, limit)
+        index_ready = provider and provider.config.get('enabled') and not self.player_index_needs_scan(provider)
+        if source != 'spotify' and index_ready and (host or self.local_bound()):
+            items, local_total = self.local_search(query, offset, limit, provider.config.get('device'))
         more = local_total > offset + limit
         total = local_total if source == 'local' else None
         spotify_offset = max(0, offset - local_total)

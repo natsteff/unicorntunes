@@ -30,7 +30,7 @@ class Duplex:
 class ArtworkTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory();self.app=w.App(Path(self.temp.name),Mock())
-        self.app.local_config['enabled']=True;self.app.local=Mock()
+        self.app.local_config['enabled']=True;self.app.primary_local.call=Mock()
         self.app.db.execute('INSERT INTO local_tracks VALUES(?,?)',(URI,json.dumps({'uri':URI})));self.app.db.commit()
     def tearDown(self):self.app.db.close();self.temp.cleanup()
 

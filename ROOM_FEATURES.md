@@ -10,11 +10,14 @@ The guest page asks for a name once. Skipping uses the literal `<Shy guy - name 
 
 ## Fair queue
 
+Guests can have 20 waiting requests by default. A player can set a different limit, and an active gathering can override it. **How queue works, including bumping rules** shows the limit in effect and where it comes from. The cap counts waiting tracks only. Hosts can go over it by confirming each extra request. Host requests follow the same queue order as guest requests.
+
+
 Fair mode defaults on. Each guest's first request per gathering gets a protected first turn. First turns are served in arrival order ahead of ordinary vote-ranked requests, except that every third selection takes the oldest waiting request. Subsequent requests are ranked by votes, with arrival order breaking ties.
 
 One next request is reserved immediately and cannot be bumped by later votes or new arrivals. Reservations persist across restarts. Queue positions behind it show the projected selection order. The selection counter advances atomically when a request is committed for sending, before the Spotify operation. Failed/uncertain operations hold that selection for host reconciliation rather than retrying it.
 
-The protected slot is the next **UnicornTunes request**, not a promise that it is the next item in Spotify's independent queue. Existing Spotify tracks can precede it. Host removal can cancel a waiting reservation, while handed-off requests require reconciliation. Turning fair mode off restores vote ranking behind the protected next request.
+The protected slot is the next **UnicornTunes request**, not a promise that it is the next item in Spotify's independent queue. Existing Spotify tracks can precede it. Host removal can cancel a waiting reservation, while handed-off requests require reconciliation. Turning fair mode off restores vote ranking behind the protected next request. For example, if Alex has ten requests and Sam adds a first request, the locked next track stays put. With Fair queue on, Sam’s first request moves ahead of ordinary requests, subject to the oldest-request turns. The host can skip the current track with **Next track** or remove any waiting request. Open the portrait flowchart from the queue help to see how the remaining positions are filled.
 
 **New gathering** stops handoff, archives waiting requests, resets first-turn eligibility and the three-selection cycle, and starts a new Tonight period. It preserves history and the currently playing track. It refuses to reset while a handoff remains unresolved. Restarting the server never resets the gathering or resumes handoff automatically.
 

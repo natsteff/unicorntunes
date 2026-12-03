@@ -18,7 +18,7 @@ class QueueCompletionTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory();self.path=Path(self.temp.name);self.events=[]
         self.spotify=fixtures.Spotify(self.events);self.app=w.App(self.path,self.spotify)
-        self.app.local=fixtures.MPD(self.events,self.spotify)
+        self.mpd=fixtures.MPD(self.events,self.spotify);self.app.local.call=self.mpd.call
         self.app.device='speaker';self.app.enabled=True
         self.sid,self.session=self.app.session('');self.session['host']=True
         self.app.catalog[fixtures.SPOTIFY]=w.track(self.spotify.state['item'])
@@ -203,7 +203,7 @@ class RecoveryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             app=w.App(Path(temp),Mock());sid,session=app.session('');session['host']=True
             try:
-                app.device='speaker';app.local_config.update(enabled=True,device='speaker');app.local=Mock()
+                app.device='speaker';app.local_config.update(enabled=True,device='speaker');app.local.call=Mock()
                 app.local_active={'id':1}
                 with self.assertRaises(f.Failure):app.action(sid,'/api/host/player-restart',{})
                 app.local.call.assert_not_called();app.local_active=None
