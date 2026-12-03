@@ -4,17 +4,39 @@
 
 # UnicornTunes
 
-UnicornTunes is a shared jukebox for a room or gathering. Guests scan a QR code, request music from their phones, and vote on what's coming up. The host runs the session from **Host Desk**. Music plays through the room's stereo.
+## How it works
 
-## Guest Page preview
+**Give everyone in the room a say in what plays next.** UnicornTunes turns your stereo into a shared jukebox for parties, listening rooms, and everyday gatherings. Guests scan a QR code to search Spotify, browse House Favorites and shared playlists, request tracks, and vote on what plays next. A fair queue gives each guest’s first request a protected turn, and background music keeps the room going between requests.
 
-<p>
-  <img src="docs/images/readme/guest-mobile.png" alt="UnicornTunes Guest Page on a phone, with music browsing buttons, Now Playing, and the shared request queue." width="390">
+The **Docker web host** serves an app-like Guest Page that opens in a phone browser and can be added to the Home Screen. The same server provides the password-protected **Host Desk** on a phone or computer. From there, the host can choose a player, run the session, set request rules, share playlists, and check playback.
+
+**Separate players** run Spotify Soloist and send audio to the room’s stereo. Use the tested Pine64 setup, a compatible Raspberry Pi, or another device with a supported Soloist build. Spotify publishes builds for ARM64, ARMv7, and x86-64 Linux, Apple Silicon Macs, and x86-64 Windows PCs. Optional features such as local-file playback and graceful shutdown require a compatible UnicornTunes playback helper. [Spotify Soloist downloads](https://developer.spotify.com/documentation/soloist/reference/downloads-and-updates)
+
+<p align="center">
+  <img src="docs/architecture.svg" alt="Browsers connect to the Docker web app; Spotify streams to Soloist and restricted SSH controls MPD on the separate playback device, which outputs to the speakers." width="440">
 </p>
 
-[Desktop Guest Page](docs/images/readme/guest-desktop.png) · [House Favorites](docs/images/readme/house-favorites-mobile.png) · [Search](docs/images/readme/search-mobile.png) · [Playlists](docs/images/readme/playlists-mobile.png) · [Playlist tracks](docs/images/readme/playlist-tracks-mobile.png) · [Room stats Top 40](docs/images/readme/top-40-mobile.png)
+## Guest Page screenshots
 
-Screenshots use demo tracks and guest names.
+Select any screenshot to view it at full size. The examples use demo tracks and guest names.
+
+<table>
+  <tr>
+    <td align="center" valign="top"><strong>Guest Page on mobile</strong><br><a href="docs/images/readme/guest-mobile.png"><img src="docs/images/readme/guest-mobile.png" alt="Mobile Guest Page with Now Playing and the shared request queue" width="360"></a></td>
+    <td align="center" valign="top"><strong>House Favorites</strong><br><a href="docs/images/readme/house-favorites-mobile.png"><img src="docs/images/readme/house-favorites-mobile.png" alt="House Favorites with play counts and request buttons" width="360"></a></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top"><strong>Search</strong><br><a href="docs/images/readme/search-mobile.png"><img src="docs/images/readme/search-mobile.png" alt="Song search with filters and request buttons" width="360"></a></td>
+    <td align="center" valign="top"><strong>Playlists</strong><br><a href="docs/images/readme/playlists-mobile.png"><img src="docs/images/readme/playlists-mobile.png" alt="Playlists available to guests" width="360"></a></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top"><strong>Playlist tracks</strong><br><a href="docs/images/readme/playlist-tracks-mobile.png"><img src="docs/images/readme/playlist-tracks-mobile.png" alt="Tracks in a shared playlist with individual request buttons" width="360"></a></td>
+    <td align="center" valign="top"><strong>Room stats · Top 40</strong><br><a href="docs/images/readme/top-40-mobile.png"><img src="docs/images/readme/top-40-mobile.png" alt="Room stats showing the Top 40 played view" width="360"></a></td>
+  </tr>
+  <tr>
+    <td align="center" colspan="2" valign="top"><strong>Guest Page on desktop</strong><br><a href="docs/images/readme/guest-desktop.png"><img src="docs/images/readme/guest-desktop.png" alt="Desktop Guest Page with Now Playing and the request queue" width="740"></a></td>
+  </tr>
+</table>
 
 ## Install
 

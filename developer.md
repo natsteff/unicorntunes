@@ -4,9 +4,7 @@ For installation and operation, see the [README](README.md) and [deployment guid
 
 ## Architecture
 
-<p align="center">
-  <img src="docs/architecture.svg" alt="Browsers connect to the Docker web app; Spotify streams to Soloist and restricted SSH controls MPD on the separate playback device, which outputs to the speakers." width="440">
-</p>
+See [How it works](README.md#how-it-works) for the playback flowchart.
 
 The Python web server manages request scheduling, guest and host sessions, Spotify Web API control, and SQLite persistence. Spotify streams directly to the paired Connect device. The optional restricted SSH agent controls MPD, local-library indexing, and supported device maintenance. The browser uses HTTP polling. The Docker web server and browser do not output music.
 
