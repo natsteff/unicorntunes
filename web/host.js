@@ -873,7 +873,7 @@ function initializeHostDesk() {
         const notice=progress?.scope==='standby'?progress:null;
         const status=$('host-standby-status');
         status.textContent=notice?.message||(standbyBusy===device?'Requesting shutdown…':
-            standbyError?.device===device?standbyError.message:'');
+            standbyError&&standbyError.device===device?standbyError.message:'');
         renderShutdownDismiss('host-standby-dismiss',device,notice);
         if(notice?.phase==='waiting')scheduleShutdownRefresh();
         const config=localSettingsFor(device,current);
