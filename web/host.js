@@ -136,7 +136,10 @@ function initializeHostDesk() {
             <div class="host-action-row"><div id="host-pause-slot"></div><p id="host-pause-help">Pause audio and stop automatic request handoff.</p></div>
             <div class="host-action-row"><div id="host-skip-slot"></div><p>Play the next request; if none is waiting, advance Spotify.</p></div>
             <div class="host-action-row"><div id="host-stop-slot"></div><p>Stop automatic handoff. Music already playing continues.</p></div>
-            <div class="host-action-row"><button id="host-end-session" type="button" class="host-danger">End Session</button><p id="host-end-help">Clear remaining requests and reset the gathering.</p></div><p id="host-end-status" class="host-shutdown-callout" role="status"></p><button id="host-end-dismiss" type="button" class="secondary" hidden>Dismiss shutdown notice</button>
+            <div class="host-action-row"><button id="host-end-session" type="button" class="host-danger">End Session</button><div>
+              <p id="host-end-help">Clear remaining requests and reset the gathering.</p>
+              <label id="host-end-shutdown-choice" class="host-checkbox" hidden><input id="host-end-shutdown" type="checkbox" checked> Shut down player after ending session</label>
+            </div></div><p id="host-end-status" class="host-shutdown-callout" role="status"></p><button id="host-end-dismiss" type="button" class="secondary" hidden>Dismiss shutdown notice</button>
           </div>
         </div>
         <p id="host-background-status" role="status"></p>
@@ -152,7 +155,8 @@ function initializeHostDesk() {
       <section id="host-panel-music" class="host-panel" role="tabpanel" aria-labelledby="host-tab-music" tabindex="0" hidden>
         <div class="host-panel-heading"><h3>Music library</h3><p>Choose playlists for guests and maintain the local library.</p></div>
 
-        <button id="host-library-browse" type="button" class="secondary">Browse Local Files</button><div id="host-playlists-slot"></div>
+        <button id="host-library-browse" type="button" class="secondary" aria-describedby="host-library-browse-player">Browse Local Files</button>
+        <p id="host-library-browse-player" class="muted" role="status"></p><div id="host-playlists-slot"></div>
         <button type="button" class="secondary" data-host-volume>Local library scan &amp; loudness matching</button>
       </section>
       <section id="host-panel-room" class="host-panel" role="tabpanel" aria-labelledby="host-tab-room" tabindex="0" hidden>
@@ -302,6 +306,14 @@ function initializeHostDesk() {
         <form class="host-settings-form" id="host-house-form"><label for="host-house-uri">Spotify link or URI</label><input id="host-house-uri" type="text" maxlength="200"></form><p id="host-house-status" role="status"></p></div>
       </section>
       <section id="host-panel-setup" class="host-panel" role="tabpanel" aria-labelledby="host-tab-setup" tabindex="0" hidden>
+        <div class="host-card"><h4>Guest kiosk</h4>
+          <p>Open the URL directly on the shared tablet. To dedicate the tablet to the kiosk, add that page to its Home Screen.</p>
+          <ul>
+            <li><a href="/display" target="_blank" rel="noopener">Guest kiosk</a> (<code>/display</code>) for current tablets.</li>
+            <li><a href="/legacy" target="_blank" rel="noopener">Guest kiosk for older iPads</a> (<code>/legacy</code>) for the lightweight interface.</li>
+            <li><a href="/" target="_blank" rel="noopener">Guest Page</a> (<code>/</code>) for personal devices.</li>
+          </ul>
+        </div>
         <div class="host-panel-heading"><h3>Setup &amp; troubleshooting</h3><p>Check Spotify authorization and diagnose playback connections.</p></div>
         <div class="host-card"><h4>Generate QR Code Flyer</h4><p>Download a 5 × 8.5 inch portrait PDF with the guest address and QR code.</p>
           <div class="buttons"><a href="/api/host/qr-flyer.pdf" download="unicorntunes-qr-flyer.pdf">Color PDF</a><a href="/api/host/qr-flyer.pdf?format=bw" download="unicorntunes-qr-flyer-bw.pdf">Black-and-white PDF</a></div>
@@ -445,6 +457,10 @@ function initializeHostDesk() {
         const background=current.background_music||{};
         const selected=selectedDevice();
         const playbackDevice=$('devices').value||current.device;
+        const browseOption=$('devices').selectedOptions[0];
+        $('host-library-browse-player').textContent=browseOption?
+            'Local library for '+(browseOption.dataset.name||browseOption.textContent)+' · selected in Playback.':
+            'Choose a player in Playback to browse its local library.';
         const option=settingsOption();
         const name=option?.dataset.name;
         if(typeof renderLocalPlayer==='function')renderLocalPlayer();
@@ -744,6 +760,7 @@ function initializeHostDesk() {
         const saved=current.local_library_roles?.[device]||'solitary';
         const enabled=Boolean(localSettingsFor(device,current)?.enabled);
         const verified=enabled&&current.local_library_verified?.[device]===true;
+        const canVerify=enabled&&(saved!=='solitary'||current.playback_helpers_verified?.[device]===true);
         $('host-library-manager').hidden=saved!=='parent';
         for(const option of libraryRole.options){
             option.hidden=option.value!=='solitary'&&!verified&&option.value!==saved;
@@ -752,12 +769,13 @@ function initializeHostDesk() {
         if(!roleDirty||(!verified&&libraryRole.value!=='solitary'))libraryRole.value=saved;
         libraryRole.disabled=!device||roleSaving||(!verified&&saved==='solitary');
         libraryRoleSave.disabled=libraryRole.disabled||(!verified&&libraryRole.value!=='solitary');
-        libraryVerify.hidden=!enabled||verified;
+        libraryVerify.hidden=!canVerify||verified;
         libraryVerify.disabled=roleSaving||settingsOption()?.dataset.unavailable==='true';
         $('host-library-role-help').textContent=verified?
             'One Parent supplies the shared library. Children use the Parent’s library. Solitary players keep independent libraries.':
-            enabled?'Stop playback, then verify the library helper before assigning a shared library role or syncing.':
-            'Parent and Child require an enabled managed connection and a verified library helper.';
+            canVerify?'Stop playback, then verify the library helper before assigning a shared library role or syncing.':
+            saved==='solitary'?'This player is outside the shared library.':
+            'Restore the managed connection or change this player’s role to Solitary before syncing.';
         for(const id of ['host-library-preview','host-library-force','host-library-upload','host-library-preview-results']){
             $(id).toggleAttribute('inert',!verified||settingsOption()?.dataset.unavailable==='true');
         }
@@ -1132,18 +1150,38 @@ function initializeHostDesk() {
             finally{shortcutBusy=false;await refresh();}
         };
     }
-    let shutdownRefreshTimer;
+    let shutdownRefreshTimer, endHelperCheck;
     function endTarget(current){
         return current.end_session_device||current.device;
     }
+    function endShutdownCapability(current, device, check){
+        const config=localSettingsFor(device,current);
+        if(device!==current.device||!config?.enabled){
+            endHelperCheck=null;
+            return null;
+        }
+        const key=JSON.stringify([device,config.host,config.port,config.user]);
+        if(check&&(endHelperCheck?.key!==key||(endHelperCheck.retryAt&&Date.now()>=endHelperCheck.retryAt))){
+            const pending={key, pending:true, supported:false};
+            endHelperCheck=pending;
+            api('/api/host/playback-helper',{device}).then(result=>{
+                pending.supported=result.shutdown_supported===true;
+            }).catch(()=>{pending.retryAt=Date.now()+30000;}).finally(()=>{
+                pending.pending=false;
+                if(endHelperCheck===pending)renderShutdownProgress(state);
+            });
+        }
+        return endHelperCheck?.key===key?endHelperCheck:null;
+    }
     function renderShutdownProgress(current){
         const button=$('host-end-session'), status=$('host-end-status');
+        const choice=$('host-end-shutdown');
         const device=endTarget(current);
-        const linked=current.local_player?.enabled&&current.local_player.device===device;
         const scope=JSON.stringify([device,current.gathering,current.enabled,current.handoff?.status==='Starting']);
         if(status.dataset.scope!==scope){
             status.dataset.scope=scope;
             delete status.dataset.error;
+            choice.checked=true;
         }
         const savedProgress=current.shutdown_progress?.[device];
         const progress=!current.enabled&&savedProgress?.scope!=='standby'?savedProgress:null;
@@ -1154,14 +1192,17 @@ function initializeHostDesk() {
         const busy=button.dataset.busy==='true';
         const ending=busy||progress?.phase==='waiting';
         const complete=!ending&&ended&&!recorded.pause_warning;
-        button.disabled=!device||ending||complete;
+        const capability=endShutdownCapability(current,device,!ending&&!complete);
+        const canShutdown=capability?.supported===true;
+        button.disabled=!device||ending||complete||capability?.pending===true;
+        choice.disabled=button.disabled;
+        $('host-end-shutdown-choice').hidden=!canShutdown||ending||complete;
         button.textContent=ending?'Ending Session…':complete?'Session Ended':'End Session';
         button.classList.toggle('is-ending',ending);
         button.classList.toggle('is-ended',complete);
         button.setAttribute('aria-busy',String(ending));
-        $('host-end-help').textContent=linked?
-            'Clear remaining requests and reset the gathering. Linked players shut down if their helper supports it.':
-            'Stop playback, clear remaining requests, and reset the gathering. The player stays on.';
+        $('host-end-help').textContent=capability?.pending?'Checking whether this player supports managed shutdown…':
+            'Stop playback, clear remaining requests, and reset the gathering.';
         if(status.dataset.error!=='true'){
             status.textContent=progress?.message?.replaceAll('Pine64',current.player_names?.[device]||'Unicorn Player')
                 ||(busy?'Ending session…':ended?recorded.message||'Session ended.':'');
@@ -1231,15 +1272,15 @@ function initializeHostDesk() {
         if(!device)return;
         const option=Array.from($('devices').options).find(item=>item.value===device);
         const name=option?.dataset.name||state.player_names?.[device]||'the current player';
-        const linked=state.local_player?.enabled&&state.local_player.device===device;
-        const action=linked?'shut down the player if its helper supports it':'stop playback';
-        if(!confirm('End the session on '+name+', clear remaining requests, reset the gathering, and '+action+'?'))return;
+        const shutdown=endShutdownCapability(state,device,false)?.supported===true&&$('host-end-shutdown').checked;
+        if(!confirm('End the session on '+name+'? This stops playback, clears remaining requests, and resets the gathering. '+name+
+            (shutdown?' will shut down.':' will stay on.')))return;
         const status=$('host-end-status');
         delete status.dataset.error;
         button.dataset.busy='true';
         renderShutdownProgress(state);
         try{
-            await api('/api/host/end-session',{device,gathering:state.gathering,confirm:true});
+            await api('/api/host/end-session',{device,gathering:state.gathering,confirm:true,shutdown});
             submitted.clear();
         }catch(error){status.dataset.error='true';status.textContent=error.message;}
         finally{delete button.dataset.busy;await refresh();}

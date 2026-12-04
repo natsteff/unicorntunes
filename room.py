@@ -692,6 +692,8 @@ class RoomFeatures(RequestHistory):
                 'local_library_roles': self.meta('local_library_roles', {}) if host else {},
                 'local_library_verified': {device:self.library_helper_verified(device)
                                            for device in self.meta('local_library_verified', {})} if host else {},
+                'playback_helpers_verified': {device:self.playback_helper_verified(device)
+                                              for device in self.meta('playback_helpers_verified', {})} if host else {},
                 'player_waiting_limits': self.meta('player_waiting_limits', {}) if host else {},
                 'player_blocklists': self.meta('player_blocklists', {}) if host else {},
                 'version': os.environ.get('UNICORNTUNES_VERSION', '0.3.0-dev'),

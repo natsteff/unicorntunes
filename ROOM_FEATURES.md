@@ -6,7 +6,7 @@ Phones remember a private guest identity for a year using an HttpOnly, SameSite 
 
 The guest page asks for a name once. Skipping uses the literal `<Shy guy - name not provided>`. Unnamed host requests show `HOST - name not provided`. Requests and additional votes retain the name used when submitted. Changing your name affects future attribution. Your requests are highlighted and labelled in the shared queue. The requester contributes the initial vote and cannot vote twice. Existing requests receive their initial vote during migration; legacy names remain unknown.
 
-`/display` is a touch-oriented shared tablet view. It keeps a join QR visible and asks for a fresh guest name before each request/reaction so one visitor does not silently inherit another visitor's identity. For recurring personal identity and voting, guests should scan the QR and use their own phones. Switching guests does not sign a host out: sign out before leaving a shared tablet unattended.
+Use **Setup & troubleshooting → Guest kiosk** in Host Desk to find the URLs for shared tablets. Open `/display` directly for the **Guest kiosk**, with touch-sized controls and a join QR. Open `/legacy` directly for **Guest kiosk for older iPads**, including the iPad 2. Open `/` for the regular Guest Page. On the shared tablet, open the desired URL in its browser before adding that page to the Home Screen. Both kiosks offer **Next guest** and reset identity after two idle minutes. Submitted requests stay in the queue. Sign out of Host Desk before leaving a shared tablet unattended. Guests can scan the join QR to keep their own identity on a personal device.
 
 ## Fair queue
 

@@ -221,6 +221,20 @@ class LocalPlayback:
         return bool(provider and provider.config.get('enabled') and
                     self.meta('local_library_verified', {}).get(device) == self.library_connection_signature(provider))
 
+    def remember_playback_helper(self, provider):
+        device = provider.config.get('device')
+        if device:
+            helpers = self.meta('playback_helpers_verified', {})
+            signature = self.library_connection_signature(provider)
+            if helpers.get(device) != signature:
+                helpers[device] = signature
+                self.set_meta('playback_helpers_verified', helpers)
+
+    def playback_helper_verified(self, device):
+        provider = self.linked_player(device)
+        return bool(provider and provider.config.get('enabled') and
+                    self.meta('playback_helpers_verified', {}).get(device) == self.library_connection_signature(provider))
+
     def check_library_helper(self, device):
         provider = self.linked_player(device)
         if not provider or not provider.config.get('enabled'):
@@ -840,19 +854,19 @@ class LocalPlayback:
                 'boot_id':self.meta('boot_start_status', {}).get(device, {}).get('boot_id'),
                 'message':f'{self.player_display_name(device)} is shutting down. Wait before switching off the amp.'}
 
-    def stop_mpd_for_shutdown(self, provider, status):
+    def stop_and_verify_mpd(self, provider, status):
         if status.get('state') == 'stop':
             return
         try:
             provider.call('stop')
             stopped = provider.call('status').get('state') == 'stop'
         except f.Failure as error:
-            raise f.Failure('Could not stop local playback. Check the player and retry shutdown.') from error
+            raise f.Failure('Could not stop local playback. Check the player and try again.') from error
         if not stopped:
-            raise f.Failure('Local playback did not confirm it stopped. Check the player and retry shutdown.')
+            raise f.Failure('Local playback did not confirm it stopped. Check the player and try again.')
 
     def request_player_poweroff(self, provider, status):
-        self.stop_mpd_for_shutdown(provider, status)
+        self.stop_and_verify_mpd(provider, status)
         if provider.call('power_off').get('shutdown_accepted') is not True:
             raise f.Failure('The player did not confirm the shutdown request.')
 
@@ -928,7 +942,7 @@ class LocalPlayback:
             raise f.Failure(self.error) from error
         return self.finish_session_end(device, progress, shutdown=True)
 
-    def end_session(self, device, gathering=None):
+    def end_session(self, device, gathering=None, *, shutdown=None):
         if self.library_writes_running():
             raise f.Failure('Wait for the local library operation before ending the session.')
         if not device or device != self.end_session_device():
@@ -946,7 +960,9 @@ class LocalPlayback:
 
         # Stop dispatch before any remote check. A failed or slow pause cannot resume handoff.
         self.stop_session_handoff()
-        if device == self.device and self.local_bound():
+        provider = self.linked_player(device)
+        linked = provider and provider.config.get('enabled')
+        if shutdown is not False and device == self.device and self.local_bound():
             try:
                 status = self.local.call('status')
                 helper = status.get('agent_version')
@@ -954,8 +970,12 @@ class LocalPlayback:
                 helper = None
             if type(helper) is int and helper >= 10:
                 return self.end_linked_session(device, status)
+        if shutdown is True:
+            raise f.Failure('Managed shutdown could not be verified. Check the helper or end the session and leave the player on.')
 
         warnings = []
+        if shutdown is False and linked and not self.local_active:
+            self.stop_and_verify_mpd(provider, provider.call('status'))
         if self.local_active:
             if device != self.device or not self.local_bound():
                 raise f.Failure('Local playback ownership needs review before ending the session.')
@@ -1292,7 +1312,12 @@ class LocalPlayback:
             provider = self.linked_player(device) if device else self.local
             if not provider or not provider.config.get('enabled'):
                 raise f.Failure('Save a connection for this player first.')
-            return self.scan_local(provider) if route.endswith('-scan') else provider.call('status')
+            if route.endswith('-scan'):
+                return self.scan_local(provider)
+            status = provider.call('status')
+            if type(status.get('agent_version')) is int:
+                self.remember_playback_helper(provider)
+            return status
         return None
 
     def find_artists(self, text, offset):

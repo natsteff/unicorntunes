@@ -21,10 +21,10 @@ if(displayMode){
         blocked=false;updateRequestButtons();
     };
     window.kioskSession=createKioskSession({
-        isBusy:()=>busy||window.kioskPending>0,
+        isBusy:()=>window.kioskPending>0,
         reset:done=>api('/api/guest/switch',{kiosk:true}).then(()=>done()).catch(error=>done(error.message)),
         onReset:()=>{
-            block();submitted.clear();announcedRequests.clear();offset=0;query='';searchParams='';
+            block();submitted.clear();announcedRequests.clear();offset=0;searchParams=null;
             for(const id of ['query','search-title','search-artist','search-album','search-year','guest-input'])$(id).value='';
             $('search-source').value='all';$('search-exact').checked=false;
             for(const id of ['results','queue','now','stats-content','playlist-content','favorite-tracks'])$(id).replaceChildren();

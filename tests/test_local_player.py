@@ -449,6 +449,23 @@ class LocalPlayerTests(unittest.TestCase):
         child.apply_library_changes.assert_called_once()
         scan.assert_called_once_with(child)
 
+    def test_end_session_can_stop_a_linked_player_without_shutting_it_down(self):
+        self.app.device = 'garage'
+        self.app.enabled = True
+        self.app.local_config.update(enabled=True, device='garage')
+        self.app.local.call = Mock(side_effect=[{'state':'play','agent_version':10}, {}, {'state':'stop'}])
+        self.app.db.execute("INSERT INTO songs(guest,uri,metadata,created,state) VALUES('guest','test','{}',0,'waiting')")
+        self.app.db.commit()
+        self.app.api.api.call.return_value = {'device':{'id':'lounge'}, 'is_playing':True}
+        result = self.app.action(self.sid, '/api/host/end-session',
+                                 {'device':'garage','confirm':True,'shutdown':False})
+        self.assertFalse(result['shutdown_accepted'])
+        self.assertEqual([c.args[0] for c in self.app.local.call.call_args_list], ['status','stop','status'])
+        self.app.api.api.call.assert_called_once_with('/me/player', 'GET', None, None)
+        self.assertFalse(self.app.enabled)
+        self.assertFalse(self.app.queue(''))
+        self.assertFalse(self.app.meta('shutdown_progress'))
+
     def test_end_session_works_for_running_and_stopped_standard_players(self):
         for running, player_state in ((True, True), (False, False)):
             with self.subTest(running=running):

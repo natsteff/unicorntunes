@@ -938,7 +938,8 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
                     'player_shortcut_links', 'player_waiting_limits', 'player_blocklists',
                     'background_defaults', 'boot_start_status', 'shutdown_progress',
                     'local_library_space', 'local_library_index_verified_at', 'additional_local_players',
-                    'player_spotify_volume', 'player_spotify_volume_boot', 'local_library_verified'):
+                    'player_spotify_volume', 'player_spotify_volume_boot', 'local_library_verified',
+                    'playback_helpers_verified'):
             values = self.meta(key, {})
             if device in values:
                 values.pop(device)
@@ -1060,8 +1061,10 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
             return self.dismiss_shutdown_notice(device, body.get('accepted_at'))
         elif route == '/api/host/end-session':
             if body.get('confirm') is not True:
-                raise f.Failure('Confirm before shutting down the player and archiving the queue.')
-            return self.end_session(body.get('device'), body.get('gathering'))
+                raise f.Failure('Confirm before ending the session.')
+            if 'shutdown' in body and type(body['shutdown']) is not bool:
+                raise f.Failure('Choose whether to shut down the player.')
+            return self.end_session(body.get('device'), body.get('gathering'), shutdown=body.get('shutdown'))
         elif route == '/api/host/start':
             device, accepting = str(body.get('device', '')), bool(body.get('accepting', True))
             profile = body.get('profile', '')
@@ -1187,8 +1190,8 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
         return {'ok': True}
 
 
-STATIC_FILES = {'/host.webmanifest': 'host.webmanifest', '/legacy': 'legacy.html', '/legacy/': 'legacy.html', '/legacy.js': 'legacy.js', '/legacy.css': 'legacy.css', '/site.webmanifest': 'site.webmanifest', '/favicon.png': 'favicon.png', '/playlists.js': 'playlists.js', '/room.js': 'room.js', '/room.css': 'room.css', '/display': 'index.html', '/': 'index.html', '/host': 'index.html', '/app.js': 'app.js', '/style.css': 'style.css', '/foxtunes-logo.png': 'foxtunes-logo.png', '/vendor/qrcode.min.js': 'vendor/qrcode.min.js', '/kiosk.js': 'kiosk.js', '/host.js': 'host.js', '/host.css': 'host.css'}
-STATIC_TYPES = {'host.webmanifest': 'application/manifest+json', 'legacy.html': 'text/html; charset=utf-8', 'legacy.js': 'text/javascript', 'legacy.css': 'text/css', 'site.webmanifest': 'application/manifest+json', 'favicon.png': 'image/png', 'playlists.js': 'text/javascript', 'room.js': 'text/javascript', 'room.css': 'text/css', 'index.html': 'text/html; charset=utf-8', 'app.js': 'text/javascript', 'style.css': 'text/css', 'foxtunes-logo.png': 'image/png', 'vendor/qrcode.min.js': 'text/javascript', 'kiosk.js': 'text/javascript', 'host.js': 'text/javascript', 'host.css': 'text/css'}
+STATIC_FILES = {'/display.webmanifest': 'display.webmanifest', '/host.webmanifest': 'host.webmanifest', '/legacy': 'legacy.html', '/legacy/': 'legacy.html', '/legacy.js': 'legacy.js', '/legacy.css': 'legacy.css', '/site.webmanifest': 'site.webmanifest', '/favicon.png': 'favicon.png', '/playlists.js': 'playlists.js', '/room.js': 'room.js', '/room.css': 'room.css', '/display': 'index.html', '/': 'index.html', '/host': 'index.html', '/app.js': 'app.js', '/style.css': 'style.css', '/foxtunes-logo.png': 'foxtunes-logo.png', '/vendor/qrcode.min.js': 'vendor/qrcode.min.js', '/kiosk.js': 'kiosk.js', '/host.js': 'host.js', '/host.css': 'host.css'}
+STATIC_TYPES = {'display.webmanifest': 'application/manifest+json', 'host.webmanifest': 'application/manifest+json', 'legacy.html': 'text/html; charset=utf-8', 'legacy.js': 'text/javascript', 'legacy.css': 'text/css', 'site.webmanifest': 'application/manifest+json', 'favicon.png': 'image/png', 'playlists.js': 'text/javascript', 'room.js': 'text/javascript', 'room.css': 'text/css', 'index.html': 'text/html; charset=utf-8', 'app.js': 'text/javascript', 'style.css': 'text/css', 'foxtunes-logo.png': 'image/png', 'vendor/qrcode.min.js': 'text/javascript', 'kiosk.js': 'text/javascript', 'host.js': 'text/javascript', 'host.css': 'text/css'}
 
 
 def handler(app):
@@ -1211,6 +1214,11 @@ def handler(app):
         if path == '/':
             raw = raw.replace(b'<body>', b'<body class="guest-page">', 1)
             raw = raw.replace(b'class="now"', b'class="now guest-now"', 1)
+        if path == '/display':
+            raw = raw.replace(b'href="/site.webmanifest"', b'href="/display.webmanifest"', 1)
+            raw = raw.replace(b'<title>UnicornTunes</title>', b'<title>UnicornTunes Guest kiosk</title>', 1)
+            raw = raw.replace(b'name="apple-mobile-web-app-title" content="UnicornTunes"',
+                              b'name="apple-mobile-web-app-title" content="Guest kiosk"', 1)
         if path == '/host':
             raw = raw.replace(b'content="UnicornTunes"', b'content="Host Desk"', 2)
             raw = raw.replace(b'<title>UnicornTunes</title>', b'<title>Host Desk</title>', 1)

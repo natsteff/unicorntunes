@@ -198,7 +198,7 @@ Add the printed public key to the audio user’s `~/.ssh/authorized_keys` on eac
 restrict,command="/usr/bin/python3 /home/foxtunes/.local/lib/unicorntunes/library/library_agent.py" ssh-ed25519 PUBLIC_KEY unicorntunes-library
 ```
 
-Keep the playback key and the verified host-key pins in place. With playback stopped, open **Host Desk → Player settings**, select each managed player, and choose **Verify library helper** before assigning Parent or Child. Existing assignments remain saved while you verify them. Then select the Parent and click **Preview sync** in **Local Music Manager**.
+Keep the playback key and the verified host-key pins in place. With playback stopped, open **Host Desk → Player settings**, select each managed player, and choose **Verify library helper** before assigning Parent or Child. For a newly connected Solitary player, first use **Test connection** under **Local-file player connection** to confirm the playback helper. Existing assignments remain saved while you verify them. Then select the Parent and click **Preview sync** in **Local Music Manager**.
 
 
 Open **Manage Parent files** in the preview to remove an individual file from the Parent. Uploads accept one audio file up to 256 MiB at a time. If you use a reverse proxy, its request body limit must allow uploads of the intended size. Files with an existing name require explicit removal before uploading a replacement.
