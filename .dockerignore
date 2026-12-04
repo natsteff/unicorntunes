@@ -6,6 +6,7 @@
 !Dockerfile
 !room.py
 !local_player.py
+!library_agent.py
 !mpd_agent.py
 !requirements.txt
 !local_loudness.py

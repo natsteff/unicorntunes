@@ -141,6 +141,41 @@ class WebTests(unittest.TestCase):
         self.app.submit(guest, A)
         self.assertEqual(self.app.queue(guest)[0]['uri'], A)
 
+    def test_library_upload_http_checks_host_and_csrf_before_handing_off_file(self):
+        host, guest = self.sessions[:2]
+        self.app.sessions[host]['host'] = True
+        captured = []
+
+        def edit(device, path, *, upload):
+            with upload:
+                captured.append((device, path, upload.read()))
+            return {'phase':'syncing'}
+
+        self.app.parent_library_edit = edit
+        server = w.make_server(self.app, port=0)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        origin = 'http://127.0.0.1:'+str(server.server_port)
+
+        def upload(sid, csrf):
+            conn = http.client.HTTPConnection('127.0.0.1', server.server_port, timeout=3)
+            try:
+                conn.request('POST', '/api/host/local-library-upload?device=garage&path=Test.mp3',
+                             b'audio bytes', headers={'Origin':origin, 'Cookie':'ft_session='+sid,
+                             'X-FoxTunes-CSRF':csrf, 'Content-Type':'application/octet-stream'})
+                response = conn.getresponse()
+                response.read()
+                return response.status
+            finally:
+                conn.close()
+
+        self.assertEqual(upload(guest, self.app.sessions[guest]['csrf']), 403)
+        self.assertEqual(upload(host, 'incorrect'), 403)
+        self.assertFalse(captured)
+        self.assertEqual(upload(host, self.app.sessions[host]['csrf']), 200)
+        self.assertEqual(captured, [('garage','Test.mp3',b'audio bytes')])
+
     def test_shutdown_shortcut_http_scope_status_and_revocation(self):
         self.app.public_url = 'https://foxtunes.example'
         self.app.device = 'speaker'

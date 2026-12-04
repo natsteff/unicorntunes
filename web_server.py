@@ -13,13 +13,14 @@ import os
 from pathlib import Path
 import secrets
 import sqlite3
+import tempfile
 import threading
 import time
 from urllib.parse import parse_qs, urlsplit, urlencode
 
 import foxtunes as f
 from room import RoomFeatures
-from local_player import LocalPlayback
+from local_player import LocalPlayback, RemoteMPD
 from background_playback import BackgroundPlayback
 from diagnostics import Diagnostics, ObservedSpotify, DiagnosticFeatures, category
 
@@ -637,6 +638,8 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
         return False
 
     def start_session(self, device, accepting, *, local_status=None, gathering_background=False, devices=None):
+        if self.library_writes_running():
+            raise f.Failure('Wait for the local library operation to finish before starting playback.')
         if self.startup_pending:
             raise f.Failure('Wait for the current startup check or stop it before starting another session.')
         if self.device and self.device != device and self.db.execute(
@@ -889,6 +892,80 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
         return {'phase': progress.get('phase', 'idle'),
                 'message': progress.get('message', 'No shutdown is being tracked for this player.').replace('Pine64', self.player_display_name(device))}
 
+    def saved_player_ids(self, names=None):
+        if names is None:
+            names = self.meta('player_names', {})
+        known = set(names) | set(self.additional_locals) | set(self.meta('player_aliases', {}))
+        known.update(device for device in (self.primary_local_config.get('device'), self.device) if device)
+        return known
+
+    def require_settings_player(self, device):
+        if not isinstance(device, str) or not device:
+            raise f.Failure('Choose a player in Player settings.')
+        if device in self.saved_player_ids():
+            return
+        devices = self.api.call('/me/player/devices').get('devices', [])
+        if not any(row.get('id') == device and not row.get('is_restricted') for row in devices):
+            raise f.Failure('Refresh players and choose a player in Player settings.')
+
+    def change_saved_player(self, device, action, confirmed):
+        if not isinstance(device, str) or device not in self.saved_player_ids():
+            raise f.Failure('Choose a saved player.')
+        visibility = self.meta('player_settings_visibility', {})
+        if action == 'restore':
+            visibility[device] = True
+        else:
+            if device in (self.device, self.end_session_device()):
+                raise f.Failure('Choose another session player before hiding or deleting this entry.')
+            if action == 'hide':
+                visibility[device] = False
+            else:
+                if confirmed is not True or visibility.get(device) is not False:
+                    raise f.Failure('Hide the player and confirm before deleting its entry.')
+                if device in self.meta('local_library_roles', {}):
+                    raise f.Failure('Restore the player and change its library role to Solitary before deleting it.')
+                self.delete_saved_player(device, visibility)
+                return {'ok': True}
+        self.set_meta('player_settings_visibility', visibility)
+        return {'ok': True}
+
+    def delete_saved_player(self, device, visibility):
+        if self.library_writes_running():
+            raise f.Failure('Wait for the library operation before deleting a player entry.')
+        updates = {}
+        for key in ('player_names', 'player_aliases', 'player_welcomes', 'player_welcome_accents',
+                    'player_main_headline', 'player_background_shuffle', 'player_auto_start',
+                    'player_shortcut_links', 'player_waiting_limits', 'player_blocklists',
+                    'background_defaults', 'boot_start_status', 'shutdown_progress',
+                    'local_library_space', 'local_library_index_verified_at', 'additional_local_players'):
+            values = self.meta(key, {})
+            if device in values:
+                values.pop(device)
+                updates[key] = values
+        visibility.pop(device)
+        updates['player_settings_visibility'] = visibility
+        updates['player_indexes_need_scan'] = [
+            item for item in self.meta('player_indexes_need_scan', []) if item != device]
+        if self.meta('background_context', {}).get('device') == device:
+            updates['background_context'] = {}
+        primary = self.primary_local_config.get('device') == device
+        if primary:
+            config = dict(enabled=False, host='', user='', port=22, device='', volume=50,
+                          loudness_method='cached-volume-v1', normalization_enabled=False)
+            f.private_write(self.data / 'local-player.json', config)
+            updates['local_index_needs_scan'] = False
+        with self.db:
+            if primary:
+                self.db.execute('DELETE FROM local_tracks')
+            self.db.execute('DELETE FROM player_local_tracks WHERE device=?', (device,))
+            self.db.executemany('INSERT OR REPLACE INTO room_meta VALUES(?,?)',
+                                [(key, json.dumps(value)) for key, value in updates.items()])
+        if primary:
+            self.primary_local_config = config
+            self.primary_local = RemoteMPD(self.data, config)
+        self.additional_locals.pop(device, None)
+        self.boot_probe_devices.pop(device, None)
+
     def action(self, sid, route, body):
         observed = route in ('/api/host/start','/api/host/stop','/api/host/pause',
                             '/api/host/resume','/api/host/skip','/api/host/background','/api/host/end-session',
@@ -916,6 +993,8 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
             return {'ok': True}
         if route.startswith('/api/host/') and not session['host']:
             raise PermissionError('Host access required.')
+        if route in ('/api/host/saved-player/hide', '/api/host/saved-player/restore', '/api/host/saved-player/delete'):
+            return self.change_saved_player(body.get('device'), route.rsplit('/', 1)[-1], body.get('confirm'))
         if route == '/api/host/shutdown-shortcut/revoke':
             self.set_meta('shutdown_shortcut', {})
             return {'ok': True}
@@ -1069,6 +1148,8 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
             self.skip_request()
             self.request_playback_refresh()
         elif route in ('/api/host/pause', '/api/host/resume'):
+            if route.endswith('/resume') and self.library_writes_running():
+                raise f.Failure('Wait for the local library operation before resuming playback.')
             self.mark_manual_playback_stop()
             self.playback_control(resume=route.endswith('/resume'))
         elif route == '/api/host/background':
@@ -1088,11 +1169,7 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
             elif scope == 'house':
                 self.set_meta('house_background', {'uri': uri, 'name': name} if uri else {})
             elif scope == 'player':
-                if not device or (device != self.device and not any(
-                    row.get('id') == device and not row.get('is_restricted')
-                    for row in self.api.call('/me/player/devices').get('devices', [])
-                )):
-                    raise f.Failure('Choose an available player before saving its background music.')
+                self.require_settings_player(body.get('device'))
                 self.save_background_default(device, uri, True, name)
             else:
                 raise ValueError('Invalid background scope.')
@@ -1231,18 +1308,29 @@ def handler(app):
                     if post:
                         if self.headers.get('X-FoxTunes-CSRF') != session['csrf']:
                             raise PermissionError('Your session changed. Reload this page and try again.')
-                        if self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
-                            raise ValueError('JSON required.')
-                        length = int(self.headers.get('Content-Length', 0))
-                        if not 0 < length <= 32768:
-                            raise ValueError('Invalid request size.')
-                        app.limit(('ip', self.client_address[0]), 100)
-                        body = json.loads(self.rfile.read(length))
-                        if not isinstance(body, dict):
-                            raise ValueError('JSON object required.')
-                        payload = app.action(sid, urlsplit(self.path).path, body)
-                        if '_guest_token' in payload:
-                            self.guest_token = payload.pop('_guest_token')
+                        if parsed.path == '/api/host/local-library-upload':
+                            if not session['host']:
+                                raise PermissionError('Host access required.')
+                            if self.headers.get('Content-Type') != 'application/octet-stream':
+                                raise ValueError('Audio file required.')
+                            length = int(self.headers.get('Content-Length', 0))
+                            if not 0 < length <= 256 * 1024 * 1024:
+                                raise f.Failure('Upload one audio file up to 256 MiB.')
+                            app.limit(('library-upload', self.client_address[0]), 12)
+                            params = parse_qs(parsed.query)
+                        else:
+                            if self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
+                                raise ValueError('JSON required.')
+                            length = int(self.headers.get('Content-Length', 0))
+                            if not 0 < length <= 32768:
+                                raise ValueError('Invalid request size.')
+                            app.limit(('ip', self.client_address[0]), 100)
+                            body = json.loads(self.rfile.read(length))
+                            if not isinstance(body, dict):
+                                raise ValueError('JSON object required.')
+                            payload = app.action(sid, urlsplit(self.path).path, body)
+                            if '_guest_token' in payload:
+                                self.guest_token = payload.pop('_guest_token')
                     else:
                         parsed = urlsplit(self.path)
                         query = parse_qs(parsed.query)
@@ -1307,9 +1395,7 @@ def handler(app):
                                               if item.get('id') and item.get('name') and not item.get('is_restricted')})
                             if updated_names != names:
                                 app.set_meta('player_names', updated_names)
-                            known = set(updated_names) | set(app.additional_locals)
-                            known.update(app.meta('player_aliases', {}))
-                            known.update(device for device in (app.primary_local_config.get('device'), app.device) if device)
+                            known = app.saved_player_ids(updated_names)
                             discovered = {item.get('id') for item in devices if not item.get('is_restricted')}
                             payload = {'devices': devices + [
                                 {'id':device, 'name':updated_names.get(device, 'Saved player'),
@@ -1318,7 +1404,31 @@ def handler(app):
                             ], 'discovery_error': discovery_error}
                         else:
                             raise LookupError('Not found.')
-                    self.respond(200, payload, cookie=sid)
+                    if not post or parsed.path != '/api/host/local-library-upload':
+                        self.respond(200, payload, cookie=sid)
+                        return
+                self.connection.settimeout(30)
+                with tempfile.TemporaryFile(dir=app.data) as received:
+                    remaining = length
+                    while remaining:
+                        block = self.rfile.read(min(remaining, 1024 * 1024))
+                        if not block:
+                            raise f.Failure('The upload was interrupted.')
+                        received.write(block)
+                        remaining -= len(block)
+                    received.flush()
+                    received.seek(0)
+                    upload = os.fdopen(os.dup(received.fileno()), 'rb')
+                    try:
+                        with app.lock:
+                            if not app.sessions.get(sid, {}).get('host'):
+                                raise PermissionError('Host access required.')
+                            payload = app.parent_library_edit(params.get('device', [''])[0],
+                                                              params.get('path', [''])[0], upload=upload)
+                    except Exception:
+                        upload.close()
+                        raise
+                self.respond(200, payload, cookie=sid)
             except PermissionError as error:
                 self.respond(403, {'error': str(error)})
             except LookupError as error:

@@ -61,6 +61,54 @@ class LocalPlayerTests(unittest.TestCase):
             self.app.handle_player_boot('lounge', dict(snapshot, boot_id='e'*36))
             start.assert_called_once_with('lounge', True, local_status={'state':'stop'})
 
+    def test_library_roles_can_be_saved_offline_and_enforce_one_parent(self):
+        roles = '/api/host/local-library-role'
+        for device in ('garage','lounge'):
+            self.app.action(self.sid, '/api/host/local-config',
+                            dict(enabled=True, host=device+'.example', user='audio', port=22, device=device, volume=50))
+        with self.assertRaisesRegex(f.Failure, 'Parent first'):
+            self.app.action(self.sid, roles, {'device':'lounge','role':'child'})
+        self.app.action(self.sid, roles, {'device':'garage','role':'parent'})
+        with self.assertRaisesRegex(f.Failure, 'already has a Parent'):
+            self.app.action(self.sid, roles, {'device':'lounge','role':'parent'})
+        self.app.action(self.sid, roles, {'device':'lounge','role':'child'})
+        with self.assertRaisesRegex(f.Failure, 'before removing'):
+            self.app.action(self.sid, roles, {'device':'garage','role':'solitary'})
+        state = self.app.room_state(self.sid)
+        self.assertEqual(state['local_library_roles'], {'garage':'parent','lounge':'child'})
+        guest, _ = self.app.session('')
+        self.assertEqual(self.app.room_state(guest)['local_library_roles'], {})
+        route = '/api/host/local-library-overview'
+        with self.assertRaises(PermissionError):
+            self.app.action(guest, route, {'device':'garage'})
+        data = self.app.action(self.sid, route, {'device':'garage'})
+        self.assertEqual([p['device'] for p in data['players']], ['garage','lounge'])
+        self.assertIsNone(data['index_verified_at'])
+        self.assertTrue(data['index_needs_scan'])
+        garage = self.app.linked_player('garage')
+        garage.call = Mock(side_effect=[{}, {'updating':False, 'agent_version':6},
+                                        {'items':[]}, {'started':True}])
+        with patch('local_player.time.time', return_value=1234):
+            self.app.scan_local(garage)
+        data = self.app.action(self.sid, route, {'device':'garage'})
+        self.assertEqual(data['index_verified_at'], 1234)
+        self.assertFalse(data['index_needs_scan'])
+        self.app.api.api.call.assert_not_called()
+
+    def test_scan_warning_names_the_library_player_and_host_control(self):
+        for device in ('garage', 'lounge'):
+            self.app.action(self.sid, '/api/host/local-config',
+                            dict(enabled=True, host=device+'.example', user='audio', device=device))
+        self.app.set_meta('player_names', {'garage':'Unicorn Garage', 'lounge':'Unicorn Lounge'})
+        self.app.device = 'garage'
+        query = {'source':['local'], 'player':['lounge']}
+        warning = self.app.mixed_search(query, host=True)['warning']
+        self.assertIn('select Unicorn Lounge', warning)
+        self.assertIn('Under Volume controls, expand Local library scan & loudness matching', warning)
+        self.assertIn('choose Scan library changes', warning)
+        warning = self.app.mixed_search(dict(query, player=['garage']))['warning']
+        self.assertIn('Ask the host', warning)
+
     def test_rejects_shell_arguments(self):
         for host in ['-oProxyCommand=bad', 'host;bad', 'host\nbad']:
             with self.assertRaises(f.Failure):
@@ -276,6 +324,96 @@ class LocalPlayerTests(unittest.TestCase):
             self.assertNotIn('lounge', self.app.visible_shutdown_progress())
         with patch('local_player.time.time', return_value=230):
             self.assertNotIn('garage', self.app.visible_shutdown_progress())
+
+    def test_session_end_notice_expires_without_removing_duplicate_protection(self):
+        self.app.device = 'garage'
+        with patch('local_player.time.time', return_value=100):
+            result = self.app.finish_session_end('garage', {})
+        with patch('local_player.time.time', return_value=219):
+            self.assertEqual(self.app.room_state(self.sid)['ended_session']['device'], 'garage')
+        with patch('local_player.time.time', return_value=220):
+            self.assertEqual(self.app.room_state(self.sid)['ended_session'], {})
+            self.assertEqual(self.app.end_session('garage'), result)
+        self.assertEqual(self.app.meta('ended_session')['completed_at'], 100)
+        self.app.set_meta('ended_session', {'device':'garage', 'message':'Session ended.'})
+        self.assertEqual(self.app.visible_ended_session(), {})
+        self.app.set_meta('ended_session', {'device':'garage', 'pause_warning':True, 'message':'Check for audio.'})
+        self.assertEqual(self.app.visible_ended_session()['message'], 'Check for audio.')
+
+    def test_managed_session_notice_uses_its_shutdown_completion_time(self):
+        self.app.device = 'garage'
+        with patch('local_player.time.time', return_value=100):
+            self.app.finish_session_end('garage', {}, shutdown=True)
+        self.assertEqual(self.app.visible_ended_session(), {})
+        with patch('local_player.time.time', return_value=110):
+            self.app.update_shutdown_probe('garage', {'offline':True})
+            self.app.update_shutdown_probe('garage', {'offline':True})
+        with patch('local_player.time.time', return_value=229):
+            self.assertEqual(self.app.visible_ended_session()['device'], 'garage')
+        with patch('local_player.time.time', return_value=230):
+            self.assertEqual(self.app.visible_ended_session(), {})
+            self.assertIn('garage', self.app.meta('shutdown_progress'))
+
+    def test_hidden_player_restores_and_confirmed_delete_preserves_other_players(self):
+        for device in ('garage','lounge'):
+            self.app.action(self.sid, '/api/host/local-config',
+                            dict(enabled=True, host=device+'.example', user='audio', device=device))
+        self.app.device = 'lounge'
+        prefix = '/api/host/saved-player/'
+        with self.assertRaises(f.Failure):
+            self.app.action(self.sid, prefix+'hide', {'device':'lounge'})
+        self.app.action(self.sid, prefix+'hide', {'device':'garage'})
+        self.assertIs(self.app.room_state(self.sid)['player_settings_visibility']['garage'], False)
+        self.app.action(self.sid, prefix+'restore', {'device':'garage'})
+        self.assertIs(self.app.room_state(self.sid)['player_settings_visibility']['garage'], True)
+        self.app.set_meta('player_welcomes', {'garage':'Garage', 'lounge':'Lounge'})
+        self.app.action(self.sid, prefix+'hide', {'device':'garage'})
+        with self.assertRaises(f.Failure):
+            self.app.action(self.sid, prefix+'delete', {'device':'garage'})
+        self.app.set_library_role('garage', 'parent')
+        with self.assertRaises(f.Failure):
+            self.app.action(self.sid, prefix+'delete', {'device':'garage', 'confirm':True})
+        self.app.set_library_role('garage', 'solitary')
+        self.app.action(self.sid, prefix+'delete', {'device':'garage', 'confirm':True})
+        self.assertIsNone(self.app.linked_player('garage'))
+        self.assertEqual(self.app.meta('player_welcomes'), {'lounge':'Lounge'})
+        self.assertEqual(self.app.local.config['device'], 'lounge')
+        self.assertEqual(self.app.device, 'lounge')
+
+    def test_sync_rechecks_preview_and_keeps_unreachable_child_pending(self):
+        import hashlib
+        for device in ('garage','lounge','spare'):
+            self.app.action(self.sid, '/api/host/local-config',
+                            dict(enabled=True, host=device+'.example', user='audio', device=device))
+            self.app.set_library_role(device, 'parent' if device == 'garage' else 'child')
+        parent, child, spare = (self.app.linked_player(device) for device in ('garage','lounge','spare'))
+        audio = b'new audio'
+        source = {'files':{'artist/new.mp3':{'size':len(audio), 'sha256':hashlib.sha256(audio).hexdigest(),
+                                            'measured':False}}, 'free_bytes':1000}
+        destination = {'files':{}, 'free_bytes':1000}
+        parent.library_inventory = Mock(return_value=source)
+        parent.fetch_library_file = Mock(side_effect=lambda path, out:out.write(audio))
+        child.library_inventory = Mock(return_value=destination)
+        child.call = Mock(return_value={'state':'stop'})
+        child.apply_library_changes = Mock(return_value={'added':1, 'replaced':0, 'removed':0})
+        spare.library_inventory = Mock(side_effect=f.Failure('Player unreachable'))
+        prefix = '/api/host/local-library-'
+        with patch('local_player.threading.Thread', side_effect=lambda target, daemon:Mock(start=target)), \
+                patch.object(self.app, 'scan_local', return_value={}) as scan:
+            self.app.action(self.sid, prefix+'preview', {'device':'garage'})
+            preview = self.app.action(self.sid, prefix+'preview-status', {'device':'garage'})
+            self.assertEqual(preview['missing_measurements'], ['artist/new.mp3'])
+            self.assertNotIn('connections', preview)
+            confirm = {'device':'garage','preview':preview['id'],'confirm':True}
+            with self.assertRaisesRegex(f.Failure, 'Some Children'):
+                self.app.action(self.sid, prefix+'sync', confirm)
+            self.app.action(self.sid, prefix+'sync', dict(confirm, allow_pending=True))
+        result = self.app.action(self.sid, prefix+'preview-status', {'device':'garage'})
+        self.assertEqual(result['phase'], 'finished')
+        self.assertTrue(result['pending'])
+        self.assertEqual(result['results'][1]['error'], 'Player unreachable')
+        child.apply_library_changes.assert_called_once()
+        scan.assert_called_once_with(child)
 
     def test_end_session_works_for_running_and_stopped_standard_players(self):
         for running, player_state in ((True, True), (False, False)):

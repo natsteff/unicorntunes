@@ -655,6 +655,7 @@ class RoomFeatures(RequestHistory):
                 'player_auto_start': self.meta('player_auto_start', {}) if host else {},
                 'player_names': dict(player_names, **aliases) if host else {},
                 'player_aliases': aliases if host else {},
+                'player_settings_visibility': self.meta('player_settings_visibility', {}) if host else {},
                 'boot_start_status': {
                     device: dict(status, message=status.get('message', '').replace('Pine64', self.player_display_name(device)))
                     for device, status in self.meta('boot_start_status', {}).items()
@@ -667,7 +668,7 @@ class RoomFeatures(RequestHistory):
                 'player_background_shuffle': self.meta('player_background_shuffle', {}) if host else {},
                 'shutdown_progress': self.visible_shutdown_progress() if host else {},
                 'end_session_device': self.end_session_device() if host else None,
-                'ended_session': self.meta('ended_session', {}) if host else {},
+                'ended_session': self.visible_ended_session() if host else {},
                 'shutdown_shortcut_configured': bool(host and self.meta('shutdown_shortcut', {})),
                 'restrict_playlists': self.restrict_playlists() if host else None,
                 'restricted_background_playlists': [
@@ -688,6 +689,7 @@ class RoomFeatures(RequestHistory):
                 'gathering_profiles': self.meta('gathering_profiles', {}) if host else {},
                 'active_gathering': self.meta('active_gathering_profile', {}) if host else {},
                 'waiting_request_limit': self.waiting_request_limit(),
+                'local_library_roles': self.meta('local_library_roles', {}) if host else {},
                 'player_waiting_limits': self.meta('player_waiting_limits', {}) if host else {},
                 'player_blocklists': self.meta('player_blocklists', {}) if host else {},
                 'version': os.environ.get('UNICORNTUNES_VERSION', '0.3.0-dev'),
@@ -850,12 +852,8 @@ class RoomFeatures(RequestHistory):
             f.private_write(self.data / 'room.json', proposal)
             self.room = proposal
         elif route in ('/api/host/player-welcome', '/api/host/player-auto-start', '/api/host/player-headline-mode', '/api/host/player-background-shuffle', '/api/host/player-shortcut-links'):
-            device = str(body.get('device', ''))
-            if not device or (device != self.device and not any(
-                item.get('id') == device and not item.get('is_restricted')
-                for item in self.api.call('/me/player/devices').get('devices', [])
-            )):
-                raise f.Failure('Choose an available player before saving its settings.')
+            device = body.get('device')
+            self.require_settings_player(device)
             if route.endswith('shortcut-links'):
                 links = {}
                 for key in ('shortcut', 'guide'):

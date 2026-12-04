@@ -24,7 +24,7 @@ function backgroundPlaylistButton(playlist){
     return action;
 }
 let onBackgroundPlaylistPicked=null;
-function openBackgroundPlaylistPicker(scope, playlist, onPick=null){
+function openBackgroundPlaylistPicker(scope, playlist, onPick=null, device=$('devices').value){
     if(location.pathname!=='/host'||!state.host)return;
     backgroundPickerGeneration++;
     onBackgroundPlaylistPicked=onPick;
@@ -32,7 +32,7 @@ function openBackgroundPlaylistPicker(scope, playlist, onPick=null){
     backgroundPreset=!!playlist;
     backgroundOffset=0;
     backgroundMore=false;
-    backgroundPickerDevice=$('devices').value;
+    backgroundPickerDevice=device;
     const dialog=$('background-playlist-dialog');
     const scopePicker=$('background-playlist-scope');
     scopePicker.value=scope;
@@ -62,10 +62,10 @@ function renderBackgroundPlaylists(){
             save.disabled=true;
             const scope=$('background-playlist-scope').value;
             const device=backgroundPickerDevice;
-            const player=$('devices').selectedOptions[0]?.dataset.name;
+            const player=Array.from($('devices').options).find(option=>option.value===device)?.dataset.name;
             const generation=backgroundPickerGeneration;
             try{
-                if(scope==='player'&&(!device||device!==$('devices').value))throw Error('Choose the player again before saving.');
+                if(scope==='player'&&!device)throw Error('Choose a player before saving.');
                 await api('/api/host/background',{uri:'spotify:playlist:'+playlist.id,name:playlist.name,scope,device,...(scope==='gathering'?{gathering:state.gathering}:{})});
                 const field=$(scope==='player'?'host-background-uri':scope==='gathering'?'host-override-uri':'host-house-uri');
                 delete field.dataset.dirty;

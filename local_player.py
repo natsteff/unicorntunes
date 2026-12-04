@@ -1,16 +1,20 @@
 """Optional local playback provider. No hardcoded player address or shared shell access."""
 import base64
+import hashlib
 import io
 import json
 import re
+import shutil
 import socket
 import subprocess
+import tempfile
 import time
 import threading
 
 import foxtunes as f
 
 LOCAL=re.compile(r'^local:[a-f0-9]{64}$')
+SESSION_NOTICE_SECONDS = 120
 
 
 def artwork_thumbnail(raw):
@@ -52,18 +56,55 @@ class RemoteMPD:
         except OSError:
             return {'offline':True}
 
-    def call(self,action,**args):
+    def ssh_command(self, key_name, remote_command, *, reuse=False):
         host=self.config.get('host','');user=self.config.get('user','')
         if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9.:-]{0,252}',host) or not re.fullmatch(r'[a-z_][a-z0-9_-]{0,31}',user):
             raise f.Failure('Configure the local-player hostname and SSH user in the host desk.')
         port=int(self.config.get('port',22))
         if not 1<=port<=65535:raise f.Failure('Invalid local-player SSH port.')
-        key=self.data/'local-player.key';known=self.data/'local-player.known_hosts'
-        if not key.exists() or not known.exists():raise f.Failure('Install the dedicated player key and verified host key using the local-player setup guide.')
+        key=self.data/key_name;known=self.data/'local-player.known_hosts'
+        if not key.exists() or not known.exists():raise f.Failure('Install the dedicated SSH key and verified host key using the local-player setup guide.')
         command=['ssh','-T','-o','BatchMode=yes','-o','ConnectTimeout=5','-o','StrictHostKeyChecking=yes',
-                 '-o','IdentitiesOnly=yes','-o','GlobalKnownHostsFile=/dev/null','-o','UserKnownHostsFile='+str(known),
-                 '-o','ControlMaster=auto','-o','ControlPersist=30','-o','ControlPath=/tmp/unicorntunes-mpd-%C',
-                 '-i',str(key),'-p',str(port),user+'@'+host,'unicorntunes-mpd']
+                 '-o','IdentitiesOnly=yes','-o','GlobalKnownHostsFile=/dev/null','-o','UserKnownHostsFile='+str(known)]
+        if reuse:
+            command += ['-o','ControlMaster=auto','-o','ControlPersist=30','-o','ControlPath=/tmp/unicorntunes-mpd-%C']
+        else:
+            command += ['-o','ControlPath=none']
+        return command+['-i',str(key),'-p',str(port),user+'@'+host,remote_command]
+
+    def library_inventory(self):
+        command = self.ssh_command('local-library.key', 'unicorntunes-library-inventory')
+        try:
+            response = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+            if not response.stdout or len(response.stdout) > 8_000_000:
+                raise ValueError('Install or check the dedicated library inventory helper.')
+            result = json.loads(response.stdout)
+            if response.returncode or not isinstance(result.get('files'), dict) or type(result.get('free_bytes')) is not int:
+                raise ValueError(str(result.get('error', 'The helper returned an incomplete inventory.'))[:300])
+            return result
+        except (OSError, subprocess.TimeoutExpired, ValueError, AttributeError) as error:
+            raise f.Failure('Could not inventory the player library: '+str(error)) from error
+
+    def fetch_library_file(self, path, output):
+        command = self.ssh_command('local-library.key', 'unicorntunes-library-read')
+        completed = subprocess.run(command, input=(json.dumps(path)+'\n').encode(),
+                                   stdout=output, stderr=subprocess.DEVNULL, timeout=300)
+        if completed.returncode:
+            raise f.Failure('Could not read '+path+' from the Parent.')
+
+    def apply_library_changes(self, payload):
+        command = self.ssh_command('local-library.key', 'unicorntunes-library-apply')
+        completed = subprocess.run(command, stdin=payload, capture_output=True, timeout=900)
+        try:
+            result = json.loads(completed.stdout)
+        except ValueError as error:
+            raise f.Failure('The player did not confirm the change. Preview again and check its recovery folder.') from error
+        if completed.returncode:
+            raise f.Failure(str(result.get('error', 'The player could not apply the change.'))[:300])
+        return result
+
+    def call(self,action,**args):
+        command=self.ssh_command('local-player.key', 'unicorntunes-mpd', reuse=True)
         try:
             result=subprocess.run(command,input=json.dumps(dict(action=action,**args))+'\n',text=True,capture_output=True,timeout=125 if action.startswith('soloist_update_') else 45 if action in ('picture','soloist_restart','soloist_status','output_volume_status','output_volume_set') else 12)
             if len(result.stdout)>24_000_000:raise f.Failure('Local library response is too large.')
@@ -104,6 +145,7 @@ class LocalPlayback:
         self.boot_probe = None
         self.boot_probe_devices = {}
         self.artist_catalog_cache = {}
+        self.library_preview_job = None
 
     def linked_player(self, device):
         if device and self.primary_local_config.get('device') == device:
@@ -122,7 +164,7 @@ class LocalPlayback:
         device = config.get('device')
         primary_device = self.primary_local_config.get('device')
         provider = self.linked_player(device)
-        if not primary_device or device == primary_device:
+        if device == primary_device or (not primary_device and provider is None):
             f.private_write(self.data / 'local-player.json', config)
             self.primary_local_config = config
             if replace:
@@ -144,6 +186,236 @@ class LocalPlayback:
             return self.db.execute('SELECT uri,metadata FROM local_tracks WHERE (? IS NULL OR uri=?) ORDER BY uri', (uri,uri))
         return self.db.execute('SELECT uri,metadata FROM player_local_tracks WHERE device=? AND (? IS NULL OR uri=?) ORDER BY uri',
                                (device,uri,uri))
+
+    def set_library_role(self, device, role):
+        if self.library_writes_running():
+            raise f.Failure('Wait for the library operation to finish before changing roles.')
+        if not isinstance(device, str) or not self.linked_player(device):
+            raise f.Failure('Save a managed connection for this player first.')
+        if role not in ('solitary', 'parent', 'child'):
+            raise f.Failure('Choose Solitary, Parent, or Child.')
+        roles = self.meta('local_library_roles', {})
+        parent = next((key for key, value in roles.items() if value == 'parent'), None)
+        if role == 'parent' and parent and parent != device:
+            raise f.Failure('This installation already has a Parent.')
+        if role == 'child' and (not parent or parent == device):
+            raise f.Failure('Assign a different player as Parent first.')
+        if device == parent and role != 'parent' and 'child' in roles.values():
+            raise f.Failure('Change the roles of the Children before removing their Parent.')
+        if role == 'solitary':
+            roles.pop(device, None)
+        else:
+            roles[device] = role
+        self.set_meta('local_library_roles', roles)
+        return {'role':role}
+
+    @staticmethod
+    def library_difference(parent, child):
+        source, destination = parent['files'], child['files']
+        added = sorted(source.keys() - destination.keys())
+        replaced = sorted(path for path in source.keys() & destination.keys()
+                          if source[path]['sha256'] != destination[path]['sha256'])
+        removed = sorted(destination.keys() - source.keys())
+        required = sum(source[path]['size'] for path in added + replaced)
+        return {'added':added, 'replaced':replaced, 'removed':removed,
+                'unchanged':len(source)-len(added)-len(replaced),
+                'required_bytes':required, 'free_bytes':child['free_bytes'],
+                'enough_space':required <= child['free_bytes']}
+
+    @staticmethod
+    def library_signature(inventory):
+        return {path:[item['size'], item['sha256']] for path, item in inventory['files'].items()}
+
+    def library_writes_running(self):
+        return (self.library_preview_job or {}).get('phase') == 'syncing'
+
+    def library_idle(self):
+        return not (self.enabled or self.startup_pending or self.local_active or (self.now or {}).get('playing'))
+
+    def parent_library_edit(self, device, path, *, upload=None):
+        from library_agent import safe_path
+        try:
+            safe_path(self.data, path)
+        except (TypeError, ValueError) as error:
+            raise f.Failure('Choose a supported audio file inside the managed library.') from error
+        provider = self.linked_player(device)
+        if self.meta('local_library_roles', {}).get(device) != 'parent' or not provider or not provider.config.get('enabled'):
+            raise f.Failure('Select an available Parent with an enabled managed connection.')
+        if not self.library_idle() or (self.library_preview_job or {}).get('phase') in ('running','syncing'):
+            raise f.Failure('Stop playback and wait for the current library operation.')
+        job = {'device':device, 'phase':'syncing'}
+        self.library_preview_job = job
+
+        def edit():
+            try:
+                current = provider.library_inventory()
+                expected = self.library_signature(current)
+                if upload is not None and path in expected:
+                    raise f.Failure('A file with that name already exists.')
+                if upload is None and path not in expected:
+                    raise f.Failure('That file is no longer in the Parent library.')
+                incoming, removed = {}, []
+                with tempfile.TemporaryFile(dir=self.data, buffering=0) as payload:
+                    if upload is None:
+                        removed.append(path)
+                    else:
+                        checksum = hashlib.sha256()
+                        for block in iter(lambda: upload.read(1024*1024), b''):
+                            checksum.update(block)
+                        incoming[path] = [upload.tell(), checksum.hexdigest()]
+                        upload.seek(0)
+                    payload.write((json.dumps(dict(expected=expected, incoming=incoming, removed=removed))+'\n').encode())
+                    if upload is not None:
+                        shutil.copyfileobj(upload, payload, 1024*1024)
+                    if not self.library_idle() or provider.call('status').get('state') == 'play':
+                        raise f.Failure('Stop Parent playback before managing its library.')
+                    with self.lock:
+                        self.set_player_index_scan(device, True)
+                    payload.seek(0)
+                    outcome = provider.apply_library_changes(payload)
+                with self.lock:
+                    scan = self.scan_local(provider)
+                job.update(phase='finished', results=[dict(outcome, name=self.player_display_name(device),
+                                                         warning=scan.get('loudness_error'))])
+            except (f.Failure, OSError, subprocess.TimeoutExpired, ValueError, KeyError) as error:
+                job.update(phase='failed', error=str(error))
+            finally:
+                if upload is not None:
+                    upload.close()
+
+        threading.Thread(target=edit, daemon=True).start()
+        return {'phase':'syncing'}
+
+    def force_library_sync(self, device, preview_id, allow_pending):
+        job = self.library_preview_job or {}
+        if job.get('device') != device or job.get('id') != preview_id or job.get('phase') != 'ready':
+            raise f.Failure('Run a fresh sync preview first.')
+        if not self.library_idle():
+            raise f.Failure('Stop playback before syncing a library.')
+        pending = [child for child in job['children'] if child.get('error') or not child['enough_space']]
+        if pending and allow_pending is not True:
+            raise f.Failure('Some Children cannot sync. Wait or explicitly sync only reachable players with enough space.')
+        roles = self.meta('local_library_roles', {})
+        children = {key:self.linked_player(key) for key, role in roles.items() if role == 'child'}
+        parent = self.linked_player(device)
+        if not parent or not parent.config.get('enabled') or set(children) != {row['device'] for row in job['children']}:
+            raise f.Failure('The player configuration changed. Run a fresh preview.')
+        connections = {key:dict(provider.config) for key, provider in children.items() if provider}
+        connections[device] = dict(parent.config)
+        if connections != job['connections']:
+            raise f.Failure('The player connections changed. Run a fresh preview.')
+        job['phase'] = 'syncing'
+
+        def sync():
+            results = []
+            try:
+                source = parent.library_inventory()
+                if self.library_signature(source) != job['source_signature']:
+                    raise f.Failure('The Parent library changed. Preview again before applying any changes.')
+                for row in job['children']:
+                    result = {'device':row['device'], 'name':row['name']}
+                    results.append(result)
+                    if row in pending:
+                        result['error'] = row.get('error') or 'Not enough drive space.'
+                        continue
+                    provider = children[row['device']]
+                    try:
+                        if not self.library_idle():
+                            raise f.Failure('Playback started. This Child is still pending.')
+                        current = provider.library_inventory()
+                        if self.library_signature(current) != job['child_signatures'][row['device']]:
+                            raise f.Failure('The Child library changed. Preview again.')
+                        changes = self.library_difference(source, current)
+                        if not changes['enough_space']:
+                            raise f.Failure('Not enough drive space to stage changes.')
+                        incoming = {path:job['source_signature'][path] for path in changes['added']+changes['replaced']}
+                        measurements = {path:item['measurement'] for path,item in source['files'].items()
+                                        if item.get('measurement') and
+                                        (path in incoming or not current['files'].get(path, {}).get('measured'))}
+                        if incoming or changes['removed'] or measurements:
+                            if changes['required_bytes'] > shutil.disk_usage(self.data).free:
+                                raise f.Failure('The Docker data volume does not have enough transfer space.')
+                            with tempfile.TemporaryFile(dir=self.data, buffering=0) as payload:
+                                header = {'expected':self.library_signature(current), 'incoming':incoming,
+                                          'removed':changes['removed'],
+                                          'measurements':measurements}
+                                payload.write((json.dumps(header)+'\n').encode())
+                                for path, (length, checksum) in incoming.items():
+                                    start = payload.tell()
+                                    parent.fetch_library_file(path, payload)
+                                    if payload.tell()-start != length:
+                                        raise f.Failure('The Parent file changed during transfer: '+path)
+                                if self.library_signature(parent.library_inventory()) != job['source_signature']:
+                                    raise f.Failure('The Parent inventory changed during transfer. Preview again.')
+                                if not self.library_idle():
+                                    raise f.Failure('Playback started. This Child is still pending.')
+                                payload.seek(0)
+                                if provider.call('status').get('state') == 'play':
+                                    raise f.Failure('The Child is playing local audio. Stop it before syncing.')
+                                with self.lock:
+                                    self.set_player_index_scan(row['device'], True)
+                                result.update(provider.apply_library_changes(payload))
+                        result['skipped'] = changes['unchanged']
+                        with self.lock:
+                            scan = self.scan_local(provider)
+                        if scan.get('loudness_error'):
+                            result['warning'] = scan['loudness_error']
+                    except (f.Failure, OSError, subprocess.TimeoutExpired, ValueError, KeyError) as error:
+                        result['error'] = str(error)
+            except (f.Failure, OSError, ValueError, KeyError) as error:
+                job.update(error=str(error), phase='failed')
+            else:
+                job.update(results=results, phase='finished', pending=any(row.get('error') for row in results))
+
+        threading.Thread(target=sync, daemon=True).start()
+        return {'phase':'syncing'}
+
+    def preview_library_sync(self, device):
+        roles = self.meta('local_library_roles', {})
+        parent = self.linked_player(device)
+        if roles.get(device) != 'parent' or not parent or not parent.config.get('enabled'):
+            raise f.Failure('Select the Parent with an enabled managed connection.')
+        if not self.library_idle():
+            raise f.Failure('Stop playback before previewing a library sync.')
+        if self.library_preview_job and self.library_preview_job['phase'] in ('running', 'syncing'):
+            raise f.Failure('A library preview is already running.')
+        children = [(key, self.player_display_name(key), self.linked_player(key))
+                    for key, role in roles.items() if role == 'child']
+        import secrets
+        connections = {key:dict(provider.config) for key, _, provider in children if provider}
+        connections[device] = dict(parent.config)
+        job = {'device':device, 'phase':'running','id':secrets.token_urlsafe(18), 'connections':connections}
+        self.library_preview_job = job
+
+        def run():
+            try:
+                source = parent.library_inventory()
+                missing = sorted(path for path, item in source['files'].items() if not item['measured'])
+                results = []
+                signatures = {}
+                for key, name, provider in children:
+                    result = {'device':key, 'name':name}
+                    if self.enabled or self.startup_pending or (self.now or {}).get('playing'):
+                        result['error'] = 'Playback started. Stop playback before previewing this player.'
+                    elif not provider or not provider.config.get('enabled'):
+                        result['error'] = 'The managed connection is disabled or missing.'
+                    else:
+                        try:
+                            destination = provider.library_inventory()
+                            result.update(self.library_difference(source, destination))
+                            signatures[key] = self.library_signature(destination)
+                        except f.Failure as error:
+                            result['error'] = str(error)
+                    results.append(result)
+            except (f.Failure, KeyError, TypeError) as error:
+                job.update(error=str(error), phase='failed')
+            else:
+                job.update(children=results, missing_measurements=missing, phase='ready',
+                           parent_files=sorted(source['files']), source_signature=self.library_signature(source),
+                           child_signatures=signatures)
+
+        threading.Thread(target=run, daemon=True).start()
+        return {'phase':'running'}
 
     def local_connection_state(self, provider):
         return dict(provider.config, count=sum(1 for _ in self.indexed_tracks(provider.config.get('device'))))
@@ -189,6 +461,9 @@ class LocalPlayback:
         for song in songs:
             if not isinstance(song,dict) or not LOCAL.fullmatch(str(song.get('uri',''))):raise f.Failure('Invalid local track returned by player.')
             cleaned.append(dict(song,source='local',url='',art='/api/local-art/'+song['uri'][6:]))
+        verified_at = self.meta('local_library_index_verified_at', {})
+        if device:
+            verified_at[device] = time.time()
         with self.db:
             self.db.execute('DELETE FROM local_art')
             self.art_errors.clear()
@@ -199,6 +474,8 @@ class LocalPlayback:
                 self.db.execute('DELETE FROM player_local_tracks WHERE device=?', (device,))
                 self.db.executemany('INSERT INTO player_local_tracks VALUES(?,?,?)',
                                     [(device,s['uri'],json.dumps(s)) for s in cleaned])
+            self.db.execute('INSERT OR REPLACE INTO room_meta VALUES(?,?)',
+                            ('local_library_index_verified_at', json.dumps(verified_at)))
         self.set_player_index_scan(device, False)
         self.local_error=''
         response={'count':len(cleaned)}
@@ -328,6 +605,9 @@ class LocalPlayback:
         def report(message, consumed=False):
             self.update_boot_status(device, boot_id, message, consumed)
 
+        if self.library_writes_running():
+            report('Power-on start is waiting for the library operation to finish.')
+            return
         if self.meta('player_auto_start', {}).get(device, True) is not True:
             report('Power-on start is off for this player.', True)
             return
@@ -459,7 +739,22 @@ class LocalPlayback:
         now = time.time()
         return {device: item for device, item in self.meta('shutdown_progress', {}).items()
                 if not item.get('dismissed') and
-                (item.get('phase') != 'offline' or now < item.get('completed_at', item['accepted_at']) + 120)}
+                (item.get('phase') != 'offline' or now < item.get('completed_at', item['accepted_at']) + SESSION_NOTICE_SECONDS)}
+
+    def visible_ended_session(self):
+        record = self.meta('ended_session', {})
+        if record.get('pause_warning'):
+            return record
+        if record.get('shutdown_accepted'):
+            progress = self.visible_shutdown_progress().get(record.get('device'), {})
+            if progress.get('scope') != 'session' or progress.get('phase') != 'offline':
+                return {}
+            completed_at = progress.get('completed_at')
+        else:
+            completed_at = record.get('completed_at')
+        if isinstance(completed_at, (int, float)) and time.time() < completed_at + SESSION_NOTICE_SECONDS:
+            return record
+        return {}
 
     def dismiss_shutdown_notice(self, device, accepted_at):
         progress = self.meta('shutdown_progress', {})
@@ -491,6 +786,8 @@ class LocalPlayback:
             raise f.Failure('The player did not confirm the shutdown request.')
 
     def shutdown_standby_player(self, device):
+        if self.library_writes_running():
+            raise f.Failure('Wait for the local library operation before shutting down a player.')
         provider = self.linked_player(device)
         if not provider or not provider.config.get('enabled'):
             raise f.Failure('Select an available linked Unicorn Player.')
@@ -528,7 +825,8 @@ class LocalPlayback:
         settings = {'local_active':None, 'next_request':None, 'selection_count':0, 'last_selection':None,
                     'background_override':{}, 'active_gathering_profile':{}, 'start_gathering_background':False,
                     'gathering':gathering, 'gathering_started':now, 'shutdown_progress':progress,
-                    'ended_session':dict(result, device=device, gathering=gathering)}
+                    'ended_session':dict(result, device=device, gathering=gathering,
+                                         completed_at=None if shutdown else now)}
         with self.db:
             self.db.execute("UPDATE songs SET state='removed',detail='Archived at end of session' "
                             "WHERE state IN ('waiting','sending','accepted','queued','uncertain')")
@@ -560,6 +858,8 @@ class LocalPlayback:
         return self.finish_session_end(device, progress, shutdown=True)
 
     def end_session(self, device, gathering=None):
+        if self.library_writes_running():
+            raise f.Failure('Wait for the local library operation before ending the session.')
         if not device or device != self.end_session_device():
             raise f.Failure('Select the current session player before ending it.')
         if gathering is not None and gathering != self.meta('gathering'):
@@ -571,7 +871,7 @@ class LocalPlayback:
         if (not self.enabled and not self.startup_pending and previous.get('gathering') == self.meta('gathering')
                 and previous.get('device') == device
                 and not self.db.execute("SELECT 1 FROM songs WHERE state='waiting'").fetchone()):
-            return {key: value for key, value in previous.items() if key not in ('device', 'gathering')}
+            return {key: value for key, value in previous.items() if key not in ('device', 'gathering', 'completed_at')}
 
         # Stop dispatch before any remote check. A failed or slow pause cannot resume handoff.
         self.stop_session_handoff()
@@ -718,6 +1018,60 @@ class LocalPlayback:
             self.set_meta('soloist_update_schedule_message', str(error))
 
     def local_action(self,sid,route,body):
+        if route == '/api/host/local-library-delete':
+            if body.get('confirm') is not True:
+                raise f.Failure('Confirm the Parent file to delete.')
+            return self.parent_library_edit(body.get('device'), body.get('path'))
+        if route in ('/api/host/local-library-preview', '/api/host/local-library-preview-status',
+                     '/api/host/local-library-sync'):
+            device = body.get('device')
+            if not isinstance(device, str) or self.meta('local_library_roles', {}).get(device) != 'parent':
+                raise f.Failure('Select the Parent library first.')
+            if route.endswith('-status'):
+                job = dict(self.library_preview_job or {})
+                return {key:value for key,value in job.items()
+                        if key not in ('connections','source_signature','child_signatures')} if job.get('device') == device else {'phase':'idle'}
+            if route.endswith('-sync'):
+                if body.get('confirm') is not True:
+                    raise f.Failure('Review and confirm the sync preview first.')
+                return self.force_library_sync(device, body.get('preview'), body.get('allow_pending'))
+            return self.preview_library_sync(device)
+        if route == '/api/host/local-library-overview':
+            device = body.get('device')
+            roles = self.meta('local_library_roles', {})
+            if not isinstance(device, str) or roles.get(device) != 'parent':
+                raise f.Failure('Select the Parent library first.')
+            tracks = [json.loads(row['metadata']) for row in self.indexed_tracks(device)]
+            players = [
+                {'device':key, 'name':self.player_display_name(key), 'role':role}
+                for key, role in roles.items() if role in ('parent','child')
+            ]
+            provider = self.linked_player(device)
+            return {'tracks':tracks, 'players':players,
+                    'index_verified_at':self.meta('local_library_index_verified_at', {}).get(device),
+                    'index_needs_scan':not provider or self.player_index_needs_scan(provider),
+                    'space':self.meta('local_library_space', {})}
+        if route == '/api/host/local-library-space':
+            device = body.get('device')
+            provider = self.linked_player(device) if isinstance(device, str) else None
+            if not provider or not provider.config.get('enabled'):
+                raise f.Failure('Enable a managed connection for this player.')
+            try:
+                result = provider.call('library_space')
+            except f.Failure as error:
+                if 'Unknown action' in str(error):
+                    raise f.Failure('Update the player helper to read free space.') from error
+                raise
+            free, total = result.get('free_bytes'), result.get('total_bytes')
+            if type(free) is not int or type(total) is not int or not 0 <= free <= total:
+                raise f.Failure('The player did not report valid drive space.')
+            reading = {'free_bytes':free, 'total_bytes':total, 'checked_at':time.time()}
+            readings = self.meta('local_library_space', {})
+            readings[device] = reading
+            self.set_meta('local_library_space', readings)
+            return reading
+        if route == '/api/host/local-library-role':
+            return self.set_library_role(body.get('device'), body.get('role'))
         if route == '/api/host/playback-helper':
             device = body.get('device')
             provider = self.linked_player(device)
@@ -831,6 +1185,8 @@ class LocalPlayback:
                                                normalized_volume=volume, loudness_method='cached-volume-v1'))
             return {'enabled':enabled,'volume':volume,'target':target}
         if route=='/api/host/local-config':
+            if self.library_writes_running():
+                raise f.Failure('Wait for the library operation before changing connections.')
             device = str(body.get('device',''))
             if not device or len(device) > 200:
                 raise f.Failure('Choose the matching Spotify playback device.')
@@ -1041,8 +1397,15 @@ class LocalPlayback:
                 total, more = None, False
                 warning = 'Spotify search is unavailable. Showing the results retrieved so far.'
         if source == 'local' and not index_ready:
-            warning = ('Scan the linked local library in Music library before browsing.'
-                       if self.local_config.get('enabled') else 'The local library is unavailable.')
+            warning = 'The local library is unavailable.'
+            if provider and provider.config.get('enabled'):
+                if host:
+                    name = self.player_display_name(provider.config.get('device'))
+                    warning = (f'The local library for {name} needs a scan. In Host Desk, open Player settings '
+                               f'and select {name}. Under Volume controls, expand Local library scan & loudness '
+                               'matching and choose Scan library changes.')
+                else:
+                    warning = 'The local library needs a scan. Ask the host to scan this player’s library.'
             total = None
         if len(self.catalog) > 2000:
             self.catalog.clear()

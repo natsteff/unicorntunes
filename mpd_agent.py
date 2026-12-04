@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -54,7 +55,7 @@ def library(mpd):
     for row in records:
         if len(songs)>=1000:break
         path=PurePosixPath(row['file'])
-        if path.parts and path.parts[0]=='__unicorntunes_normalized':continue
+        if path.parts and path.parts[0] in ('__unicorntunes_normalized','.unicorntunes-recovery'):continue
         if path.is_absolute() or '..' in path.parts or '://' in row['file']:continue
         uri='local:'+hashlib.sha256(row['file'].encode()).hexdigest()
         duration=float(row.get('duration',row.get('Time',0)))
@@ -111,6 +112,11 @@ def execute(mpd,request):
         if result.returncode:
             raise ValueError('Graceful shutdown is not enabled. Follow the Unicorn Player setup instructions.')
         return {'shutdown_accepted':True}
+    if action == 'library_space':
+        import local_loudness as loudness
+        root, _ = loudness.paths()
+        usage = shutil.disk_usage(root)
+        return {'total_bytes':usage.total, 'free_bytes':usage.free}
     if action == 'boot_status':
         boot_id = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
         uptime = float(Path('/proc/uptime').read_text().split()[0])
@@ -210,7 +216,7 @@ def main():
         if len(raw)>8192:raise ValueError('Request too large')
         request=json.loads(raw)
         if not isinstance(request,dict):raise ValueError('JSON object required')
-        if request.get('action') in ('boot_status', 'power_off') or request.get('action') in OUTPUT_ACTIONS or request.get('action') in MAINTENANCE_ACTIONS[:-1]:
+        if request.get('action') in ('boot_status', 'power_off', 'library_space') or request.get('action') in OUTPUT_ACTIONS or request.get('action') in MAINTENANCE_ACTIONS[:-1]:
             result = execute(None,request)
         else:
             with MPD() as mpd:

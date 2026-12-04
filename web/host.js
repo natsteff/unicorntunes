@@ -171,7 +171,10 @@ function initializeHostDesk() {
       </section>
       <section id="host-panel-player" class="host-panel" role="tabpanel" aria-labelledby="host-tab-player" tabindex="0" hidden>
         <div class="host-panel-heading"><h3>Player settings</h3><p><strong id="host-editing-player">No player selected</strong></p><label for="host-settings-device">Choose a player to configure</label>
-          <select id="host-settings-device"></select><p class="muted" id="host-settings-availability" role="status"></p></div>
+          <select id="host-settings-device"></select><p class="muted" id="host-settings-availability" role="status"></p>
+          <button id="host-hide-device" type="button" class="secondary">Hide Device</button>
+          <details id="host-hidden-devices"><summary>Hidden devices</summary><ul id="host-hidden-device-list"></ul></details>
+          <p id="host-device-management-status" role="status"></p></div>
         <div class="host-card">
           <form id="host-player-alias-form" class="host-settings-form">
             <label for="host-player-alias">Player Alias Name</label>
@@ -180,6 +183,32 @@ function initializeHostDesk() {
             <button type="submit" class="secondary">Save player name</button>
             <p id="host-player-alias-status" role="status"></p>
           </form>
+        </div>
+        <div class="host-card"><h4>Local music library</h4>
+          <form id="host-library-role-form" class="host-settings-form">
+            <label for="host-library-role">Library role</label>
+            <select id="host-library-role"><option value="solitary">Solitary</option><option value="parent">Parent</option><option value="child">Child</option></select>
+            <p class="muted">One Parent supplies the shared library. Children use the Parent’s library. Solitary players keep independent libraries.</p>
+            <button class="secondary" type="submit">Save library role</button>
+            <p id="host-library-role-status" role="status"></p>
+          </form>
+          <section id="host-library-manager" hidden aria-labelledby="host-library-manager-title">
+            <h5 id="host-library-manager-title">Local Music Manager</h5>
+            <button id="host-library-read" type="button" class="secondary">View library and drive space</button>
+            <p id="host-library-status" role="status"></p>
+            <ul id="host-library-players"></ul>
+            <details><summary>Indexed music</summary><ul id="host-library-tracks"></ul></details>
+            <button id="host-library-preview" type="button" class="secondary">Preview sync</button>
+            <a href="#host-loudness-slot" id="host-library-analysis-link">Open library scan and loudness analysis</a>
+            <form id="host-library-upload">
+              <label for="host-library-file">Upload an audio file</label>
+              <input id="host-library-file" type="file" accept=".aac,.aiff,.alac,.ape,.flac,.m4a,.mp3,.ogg,.opus,.wav,.wma" required>
+              <button type="submit" class="secondary">Upload</button>
+            </form>
+            <button id="host-library-force" type="button" hidden>Force sync</button>
+            <p id="host-library-preview-status" role="status"></p>
+            <div id="host-library-preview-results"></div>
+          </section>
         </div>
         <div class="host-card"><h4>Waiting request limit</h4>
           <form id="host-player-waiting-limit" class="host-settings-form">
@@ -255,7 +284,7 @@ function initializeHostDesk() {
           <p class="muted">Use the stereo’s physical volume knob or remote for the final speaker level.</p>
           <details class="host-maintenance"><summary>Local library scan &amp; loudness matching</summary><div id="host-loudness-slot"></div></details>
         </section>
-        <div id="host-local-slot"></div><div id="host-locations-slot"></div>
+        <div id="host-local-slot"></div>
       </section>
       <section id="host-panel-application" class="host-panel" role="tabpanel" aria-labelledby="host-tab-application" tabindex="0" hidden>
         <div class="host-panel-heading"><h3>UnicornTunes settings</h3><p>Set the guest page wording and stats timezone.</p></div>
@@ -315,6 +344,9 @@ function initializeHostDesk() {
     management.className='host-playback-library';
     window.mountHostPlayback = layout => management.append(layout);
     $('host-panel-playback').append(management);
+    const locationsSlot=document.createElement('div');
+    locationsSlot.id='host-locations-slot';
+    $('host-panel-playback').append(locationsSlot);
     $('host-library-browse').onclick=()=>{
         select('playback');
         $('browse-local').click();
@@ -376,7 +408,6 @@ function initializeHostDesk() {
         renderPlayerPicker(current);
         renderPlayerAliases(current);
         renderVolumeControls(current);
-        refreshRunningVolumes(current);
         renderShutdownProgress(current);
         renderStandbyShutdown(current);
         $('host-restrict-playlists').checked=current.restrict_playlists!==false;
@@ -415,16 +446,20 @@ function initializeHostDesk() {
         const name=option?.dataset.name;
         if(typeof renderLocalPlayer==='function')renderLocalPlayer();
         $('host-editing-player').textContent=name?'Editing: '+name:'No player selected';
-        const unavailable=option?.dataset.unavailable==='true';
-        $('host-settings-availability').textContent=unavailable?
+        for(const section of $('host-panel-player').children){
+            if(!section.contains($('host-settings-device')))section.toggleAttribute('inert',!selected);
+        }
+        const unavailable=!option||option.dataset.unavailable==='true';
+        $('host-settings-availability').textContent=option&&unavailable?
             'Saved settings are available. Live controls require the player to appear in Spotify.':'';
         for(const id of ['local-test','local-scan','loudness-refresh','loudness-cancel','loudness-enabled','loudness-target',
-            'loudness-output','player-diagnostics','player-restart','host-helper-check','host-volume-refresh']){
+            'loudness-output','host-helper-check','host-refresh-volumes']){
             $(id)?.toggleAttribute('inert',unavailable);
         }
 
         renderGatheringProfiles(current);
         renderPlayerBlocklists(current, selectedDevice());
+        renderLibraryRole(current);
         const limitDraft=waitingLimitEditor.draft();
         if(document.activeElement!==waitingLimitInput||$('host-waiting-limit-status').dataset.scope!==selectedDevice())waitingLimitInput.value=(limitDraft?limitDraft.waiting_limit:current.player_waiting_limits?.[selectedDevice()])??'';
         waitingLimitEditor.sync();
@@ -592,22 +627,54 @@ function initializeHostDesk() {
     const aliasField=$('host-player-alias'), aliasStatus=$('host-player-alias-status');
     const aliasForm=$('host-player-alias-form'), aliasSave=aliasForm.querySelector('[type="submit"]');
     let aliasDevice='', aliasDirty=false, aliasSaving=false;
+    let deviceManagementBusy=false;
+    async function changeSavedPlayer(device, action){
+        if(deviceManagementBusy)return;
+        deviceManagementBusy=true;
+        const status=$('host-device-management-status');
+        status.textContent='';
+        try{
+            await api('/api/host/saved-player/'+action,{device,confirm:action==='delete'});
+            if(action==='restore')playerSettingsSelection=device;
+            if(action==='delete')await loadDevices();
+            await refresh();
+        }catch(error){status.textContent=error.message;}
+        finally{deviceManagementBusy=false;}
+    }
+    $('host-hide-device').onclick=()=>changeSavedPlayer(selectedDevice(),'hide');
     function renderPlayerPicker(current){
         const picker=$('host-settings-device');
-        const options=Array.from($('devices').options);
-        const active=options.find(option=>option.value===current.device&&current.enabled)
-            ||options.find(option=>option.dataset.active==='true');
-        const next=options.some(option=>option.value===playerSettingsSelection)?playerSettingsSelection:
-            active?.value||$('devices').value||options[0]?.value||'';
-        const entries=options.map(option=>{
-            const name=current.player_aliases?.[option.value]||option.dataset.reportedName||option.textContent;
+        const visibility=current.player_settings_visibility||{};
+        const options=Array.from($('devices').options).sort((a,b)=>
+            a.dataset.reportedName.localeCompare(b.dataset.reportedName)||a.value.localeCompare(b.value));
+        const hidden=[], entries=[];
+        for(const option of options){
+            const name=current.player_aliases?.[option.value]||option.dataset.reportedName;
             const suffix=option.dataset.availability==='offline'?' · Offline':
                 option.dataset.availability==='unknown'?' · Availability unknown':'';
-            return new Option(name+(option===active?' - ACTIVE PLAYER':'')+suffix,option.value);
-        });
-        picker.replaceChildren(...entries);
-        picker.value=next;
+            const browser=/^Web Player(?: \([^()]+\))?$/i.test(option.dataset.reportedName);
+            if((visibility[option.value]??!browser)===false){
+                const row=el('li',name+suffix+' ');
+                const restore=el('button','Restore','secondary');
+                restore.onclick=()=>changeSavedPlayer(option.value,'restore');
+                row.append(restore);
+                if(visibility[option.value]===false){
+                    const remove=el('button','Delete entry','secondary');
+                    remove.onclick=()=>{
+                        if(confirm('Delete '+name+'’s saved connection, library index, and player settings? Music files stay on the player. Spotify may rediscover this device.'))
+                            changeSavedPlayer(option.value,'delete');
+                    };
+                    row.append(remove);
+                }
+                hidden.push(row);
+            }else entries.push(new Option(name+suffix,option.value));
+        }
+        picker.replaceChildren(new Option('Choose a player',''),...entries);
+        picker.value=entries.some(option=>option.value===playerSettingsSelection)?playerSettingsSelection:'';
         picker.disabled=!entries.length;
+        $('host-hide-device').disabled=!picker.value||picker.value===current.device||picker.value===current.end_session_device;
+        $('host-hidden-device-list').replaceChildren(...hidden);
+        $('host-hidden-devices').hidden=!hidden.length;
     }
     function renderPlayerAliases(current){
         for(const option of $('devices').options){
@@ -651,6 +718,221 @@ function initializeHostDesk() {
     };
 
     const blockedTracks=$('host-blocked-tracks'), blockedArtists=$('host-blocked-artists');
+    const libraryRoleForm=$('host-library-role-form');
+    const libraryRole=$('host-library-role');
+    const libraryRoleSave=libraryRoleForm.querySelector('button');
+    const libraryRoleStatus=$('host-library-role-status');
+    let roleDevice='', roleSaving=false, roleDirty=false;
+    function renderLibraryRole(current){
+        const device=selectedDevice();
+        if(roleDevice!==device){
+            roleDevice=device;
+            roleDirty=false;
+            libraryRoleStatus.textContent='';
+            $('host-library-status').textContent='';
+            $('host-library-players').replaceChildren();
+            $('host-library-tracks').replaceChildren();
+            $('host-library-preview-status').textContent='';
+            $('host-library-preview-results').replaceChildren();
+            $('host-library-force').hidden=true;
+            $('host-library-file').value='';
+        }
+        $('host-library-manager').hidden=current.local_library_roles?.[device]!=='parent';
+        if(!roleDirty)libraryRole.value=current.local_library_roles?.[device]||'solitary';
+        const linked=Boolean(localSettingsFor(device,current));
+        libraryRole.disabled=libraryRoleSave.disabled=!linked||roleSaving;
+        for(const id of ['host-library-preview','host-library-force','host-library-upload','host-library-preview-results']){
+            $(id).toggleAttribute('inert',settingsOption()?.dataset.unavailable==='true');
+        }
+    }
+    libraryRole.onchange=()=>{roleDirty=true;libraryRoleStatus.textContent='';};
+    libraryRoleForm.onsubmit=async event=>{
+        event.preventDefault();
+        const device=selectedDevice();
+        const role=libraryRole.value;
+        if(!device||roleSaving)return;
+        roleSaving=true;
+        renderLibraryRole(state);
+        try{
+            await api('/api/host/local-library-role',{device,role});
+            if(selectedDevice()===device)roleDirty=false;
+            await refresh();
+            if(selectedDevice()===device)libraryRoleStatus.textContent='Saved.';
+        }catch(error){
+            if(selectedDevice()===device)libraryRoleStatus.textContent=error.message;
+        }finally{
+            roleSaving=false;
+            renderLibraryRole(state);
+        }
+    };
+
+    $('host-library-read').onclick=async event=>{
+        const button=event.currentTarget, device=selectedDevice();
+        button.disabled=true;
+        const status=$('host-library-status');
+        const active=()=>selectedDevice()===device;
+        status.textContent='Reading saved library…';
+        try{
+            const data=await api('/api/host/local-library-overview',{device});
+            if(!active())return;
+            $('host-library-tracks').replaceChildren(...data.tracks.map(track=>
+                el('li',[track.name,track.artists].filter(Boolean).join(' · '))));
+            const verified=data.index_verified_at?
+                ' · verified '+new Date(data.index_verified_at*1000).toLocaleString():
+                ' · verification time unavailable';
+            status.textContent=data.tracks.length+' saved indexed tracks'+verified+
+                (data.index_needs_scan?' · Scan the player to refresh this list.':'');
+            const rows=$('host-library-players');
+            rows.replaceChildren();
+            const options=Array.from($('devices').options);
+            for(const player of data.players){
+                if(!active())return;
+                const option=options.find(option=>option.value===player.device);
+                const row=el('li',player.name);
+                rows.append(row);
+                const cached=data.space[player.device];
+                const display=value=>value?Math.round(value.free_bytes/1024**2).toLocaleString()+
+                    ' MiB free · checked '+new Date(value.checked_at*1000).toLocaleString():'Free space unavailable';
+                row.textContent=player.name+' · '+(cached?'Cached: ':'')+display(cached);
+                if(!option||option.dataset.unavailable==='true'){
+                    row.append(' · '+(option?.dataset.availability==='offline'?'Offline':'Availability unknown'));
+                    continue;
+                }
+                try{
+                    const value=await api('/api/host/local-library-space',{device:player.device});
+                    if(active())row.textContent=player.name+' · '+display(value);
+                }catch(error){
+                    if(active())row.append(' · '+error.message);
+                }
+            }
+        }catch(error){
+            if(active())status.textContent=error.message;
+        }finally{button.disabled=false;}
+    };
+
+    $('host-library-analysis-link').onclick=()=>$('host-loudness-slot').closest('details').open=true;
+    async function waitForLibraryJob(device, job){
+        while(['running','syncing'].includes(job.phase)&&selectedDevice()===device){
+            await new Promise(resolve=>setTimeout(resolve,1500));
+            job=await api('/api/host/local-library-preview-status',{device});
+        }
+        return job;
+    }
+    function showLibraryOutcome(job){
+        if(job.phase!=='finished')throw Error(job.error||'The library operation did not finish.');
+        $('host-library-preview-status').textContent=job.pending?'Sync finished with pending Children.':'Library operation finished.';
+        const results=$('host-library-preview-results');
+        results.replaceChildren();
+        for(const row of job.results){
+            const detail=[row.added===undefined?'':row.added+' added, '+row.replaced+' replaced, '+row.removed+' removed',
+                          row.skipped===undefined?'':row.skipped+' unchanged',row.error?'Pending: '+row.error:'',
+                          row.warning||'',row.backup?'Recovery copy: '+row.backup:''].filter(Boolean).join(' · ');
+            results.append(el('p',row.name+' · '+detail));
+        }
+    }
+    let libraryPreview;
+    $('host-library-force').onclick=async event=>{
+        const button=event.currentTarget, device=selectedDevice(), preview=libraryPreview;
+        if(!preview||preview.device!==device)return;
+        const partial=preview.children.some(child=>child.error||!child.enough_space);
+        if(!confirm(partial?'Sync only reachable Children with enough space? The others will remain pending. Review the listed removals before continuing.':
+            'Mirror the Parent library to the Children? The files listed for replacement or removal will be moved to recovery storage.'))return;
+        button.hidden=true;
+        const status=$('host-library-preview-status');
+        status.textContent='Syncing libraries…';
+        try{
+            const job=await waitForLibraryJob(device,await api('/api/host/local-library-sync',
+                {device,preview:preview.id,confirm:true,allow_pending:partial}));
+            if(selectedDevice()===device)showLibraryOutcome(job);
+        }catch(error){if(selectedDevice()===device)status.textContent=error.message;}
+    };
+    $('host-library-upload').onsubmit=async event=>{
+        event.preventDefault();
+        const file=$('host-library-file').files[0], device=selectedDevice();
+        if(!file||!device)return;
+        $('host-library-force').hidden=true;
+        const status=$('host-library-preview-status'), button=event.currentTarget.querySelector('button');
+        button.disabled=true;
+        pendingWrites++;
+        status.textContent='Uploading '+file.name+'…';
+        try{
+            const query=new URLSearchParams({device,path:file.name});
+            const response=await fetch('/api/host/local-library-upload?'+query,{method:'POST',
+                headers:{'Content-Type':'application/octet-stream','X-FoxTunes-CSRF':csrf},body:file});
+            const started=await response.json();
+            if(!response.ok)throw Error(started.error||'The upload failed.');
+            const job=await waitForLibraryJob(device,started);
+            if(selectedDevice()===device){
+                showLibraryOutcome(job);
+                $('host-library-file').value='';
+            }
+        }catch(error){if(selectedDevice()===device)status.textContent=error.message;}
+        finally{pendingWrites--;button.disabled=false;}
+    };
+    $('host-library-preview').onclick=async event=>{
+        const button=event.currentTarget, device=selectedDevice();
+        const status=$('host-library-preview-status'), results=$('host-library-preview-results');
+        button.disabled=true;
+        $('host-library-force').hidden=true;
+        results.replaceChildren();
+        status.textContent='Reading file checksums…';
+        try{
+            const job=await waitForLibraryJob(device,await api('/api/host/local-library-preview',{device}));
+            if(selectedDevice()!==device)return;
+            if(job.phase!=='ready')throw Error(job.error||'The preview is unavailable.');
+            libraryPreview=job;
+            $('host-library-force').hidden=!job.children.some(child=>!child.error&&child.enough_space);
+            status.textContent='Preview complete.';
+            function fileList(label, files){
+                const details=el('details');
+                details.append(el('summary',label+' ('+files.length+')'));
+                const list=el('ul');
+                for(const path of files)list.append(el('li',path));
+                details.append(list);
+                return details;
+            }
+            if(job.missing_measurements.length){
+                results.append(el('p','Complete Parent loudness analysis before syncing.'),
+                    fileList('Parent files missing compatible measurements',job.missing_measurements));
+            }
+            if(!job.children.length)results.append(el('p','No Child players assigned.'));
+            if(job.parent_files.length){
+                const files=el('details');
+                files.append(el('summary','Manage Parent files ('+job.parent_files.length+')'));
+                for(const path of job.parent_files){
+                    const row=el('p',path+' '), remove=el('button','Delete file','secondary');
+                    remove.onclick=async()=>{
+                        if(!confirm('Remove '+path+' from the Parent library? A recovery copy will be kept.'))return;
+                        remove.disabled=true;
+                        $('host-library-force').hidden=true;
+                        status.textContent='Removing file…';
+                        try{
+                            const started=await api('/api/host/local-library-delete',{device,path,confirm:true});
+                            const outcome=await waitForLibraryJob(device,started);
+                            if(selectedDevice()===device)showLibraryOutcome(outcome);
+                        }catch(error){if(selectedDevice()===device)status.textContent=error.message;}
+                        finally{remove.disabled=false;}
+                    };
+                    row.append(remove);
+                    files.append(row);
+                }
+                results.append(files);
+            }
+            for(const child of job.children){
+                const row=el('section');
+                row.append(el('h6',child.name));
+                if(child.error)row.append(el('p','Pending. '+child.error));
+                else{
+                    row.append(fileList('Would add',child.added),fileList('Would replace',child.replaced),
+                        fileList('Child-only files that would be removed',child.removed),
+                        el('p',child.unchanged+' unchanged. '+(child.enough_space?'Enough space for staging.':'Not enough free space to stage these files.')));
+                }
+                results.append(row);
+            }
+        }catch(error){if(selectedDevice()===device)status.textContent=error.message;}
+        finally{button.disabled=false;}
+    };
+
     const waitingLimitInput=$('host-waiting-limit');
     const waitingLimitEditor=bindSettingsAutosave($('host-player-waiting-limit'),{
         status:$('host-waiting-limit-status'),scope:selectedDevice,
@@ -703,7 +985,7 @@ function initializeHostDesk() {
         finally{checkbox.disabled=false;}
     };
     const shortcutImport=$('host-shortcut-import-link'), shortcutGuide=$('host-shortcut-guide-link');
-    const shortcutLinkPlayer=()=>selectedDevice()||state.device||'';
+    const shortcutLinkPlayer=selectedDevice;
     const shortcutLinksAutosave=bindSettingsAutosave($('host-player-shortcut-links'),{
         status:$('host-shortcut-links-status'),scope:shortcutLinkPlayer,
         read:()=>({device:shortcutLinkPlayer(),shortcut:shortcutImport.value,guide:shortcutGuide.value}),
@@ -748,6 +1030,8 @@ function initializeHostDesk() {
     const shuffleAutosave=bindPlayerToggle(shuffleControl,'host-background-shuffle-status','/api/host/player-background-shuffle');
     function renderPlayerCopy(current, selected){
         const name=settingsOption()?.dataset.name;
+        for(const control of [welcome,welcomeAccent,mainMode,power,shuffleControl,$('host-player-welcome-restore')])
+            control.disabled=!selected;
         const value=current.player_welcomes?.[selected];
         const inherited=name?'Welcome to '+name:'';
         const draft=welcomeAutosave.draft();
@@ -830,11 +1114,11 @@ function initializeHostDesk() {
         const progress=!current.enabled&&savedProgress?.scope!=='standby'?savedProgress:null;
         renderShutdownDismiss('host-end-dismiss', device, progress);
         const recorded=current.ended_session;
-        const ended=!current.enabled&&current.handoff?.status!=='Starting'&&Boolean(recorded?.device)&&(!device||recorded.device===device)&&
+        const ended=!current.enabled&&current.handoff?.status!=='Starting'&&Boolean(device)&&recorded?.device===device&&
             recorded.gathering===current.gathering&&!current.queue?.length;
         const busy=button.dataset.busy==='true';
         const ending=busy||progress?.phase==='waiting';
-        const complete=!ending&&ended;
+        const complete=!ending&&ended&&!recorded.pause_warning;
         button.disabled=!device||ending||complete;
         button.textContent=ending?'Ending Session…':complete?'Session Ended':'End Session';
         button.classList.toggle('is-ending',ending);
@@ -926,7 +1210,11 @@ function initializeHostDesk() {
         finally{delete button.dataset.busy;await refresh();}
     };
     controls.querySelectorAll('[data-background-pick]').forEach(button=>{
-        button.onclick=()=>openBackgroundPlaylistPicker(button.dataset.backgroundPick);
+        button.onclick=()=>{
+            if(button.closest('#host-panel-player'))
+                openBackgroundPlaylistPicker(button.dataset.backgroundPick,null,null,selectedDevice());
+            else openBackgroundPlaylistPicker(button.dataset.backgroundPick);
+        };
     });
     $('host-restore-background').onclick=()=>backgroundEditors.gathering.autosave.submit({...backgroundEditors.gathering.read(),uri:''});
     const soloistStatus=$('host-soloist-update-status');
@@ -975,7 +1263,7 @@ function initializeHostDesk() {
         const device=option?.value||'';
         const localLinked=!!device&&option?.dataset.unavailable!=='true'&&!!localSettingsFor(device,current)?.enabled;
         const changed=volumeDevice!==device||outputAvailable!==localLinked;
-        $('host-volume-device').textContent=option?.dataset.name||'Choose a player in Playback.';
+        $('host-volume-device').textContent=option?.dataset.name||'Choose a player in Player settings.';
         if(changed){
             delete spotifyLevel.dataset.dirty;
             delete pulseLevel.dataset.dirty;
@@ -1000,25 +1288,7 @@ function initializeHostDesk() {
         for(const id of ['local-scan','loudness-refresh','loudness-cancel','loudness-enabled','loudness-target','loudness-output']){
             if(changed)$(id).disabled=!localLinked;
         }
-        if(changed&&localLinked&&latestOutputByDevice.has(device))reportOutput(latestOutputByDevice.get(device));
         $('host-local-volume-binding').textContent=localLinked?'':'Select the player linked to MPD to apply local levels.';
-    }
-
-    let lastRunningDevice='';
-    const latestOutputByDevice=new Map();
-    function refreshRunningVolumes(current){
-        const device=current.enabled?current.device:'';
-        if(!device){lastRunningDevice='';return;}
-        if(device===lastRunningDevice)return;
-        lastRunningDevice=device;
-        loadDevices();
-        if(localSettingsFor(device,current)?.enabled){
-            api('/api/host/output-volume-status',{device}).then(result=>{
-                if(state.device!==device||!state.enabled)return;
-                latestOutputByDevice.set(device,result);
-                if(volumeDevice===device&&!outputBusy)reportOutput(result);
-            }).catch(error=>{if(volumeDevice===device)pulseStatus.textContent=error.message;});
-        }
     }
 
     function reportOutput(result){
@@ -1044,7 +1314,8 @@ function initializeHostDesk() {
     $('host-refresh-volumes').onclick=async event=>{
         const button=event.currentTarget;
         button.disabled=true;
-        try{await loadDevices();await loadOutput();}finally{button.disabled=false;}
+        const device=selectedDevice();
+        try{await loadDevices();if(device===selectedDevice())await loadOutput();}finally{button.disabled=false;}
     };
     $('host-spotify-volume-form').onsubmit=async event=>{
         event.preventDefault();

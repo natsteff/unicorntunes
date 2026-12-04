@@ -174,3 +174,35 @@ The host's Pause button becomes Resume when playback is confirmed paused. Resumi
 ### Player output volume
 
 In **Host desk → Player settings → Volume controls**, choose **Refresh volume levels** to read the selected player’s PulseAudio output. Output volume requires the updated Docker application and restricted agent 8 with `pactl` available for the audio user. It targets the reported default output, affects streams routed there, and leaves the output mute state alone. Spotify and local-file levels have their own controls in the same section. Use the stereo’s knob or remote for its hardware level.
+
+## Manage and sync the Parent library
+
+Assign one Parent and one or more Children in Player settings. With playback stopped, the Local Music Manager can upload an audio file to the Parent and compare its contents with the Children. The preview reads relative paths and SHA-256 checksums on each player. It shows which Child files would change or be removed, how much staging space is needed, and which Parent files lack compatible loudness measurements.
+
+Install the separate library helper on the Parent and each Child as the audio user. Copy `library_agent.py` and `local_loudness.py` from the same UnicornTunes source revision into `~/.local/lib/unicorntunes/library/`. From the Docker Compose directory, generate a separate key as the container user and print its public key:
+
+```sh
+docker compose exec -T foxtunes sh -eu -c '
+  key=/data/local-library.key
+  if [ ! -f "$key" ]; then
+    umask 077
+    ssh-keygen -q -t ed25519 -N "" -f "$key"
+  fi
+  ssh-keygen -y -f "$key"
+'
+```
+
+Add the printed public key to the audio user’s `~/.ssh/authorized_keys` on each player, using the absolute helper path and this forced command:
+
+```text
+restrict,command="/usr/bin/python3 /home/foxtunes/.local/lib/unicorntunes/library/library_agent.py" ssh-ed25519 PUBLIC_KEY unicorntunes-library
+```
+
+Keep the playback key and the verified host-key pins in place. In **Host Desk → Player settings**, select the Parent and click **Preview sync** in **Local Music Manager**.
+
+
+Open **Manage Parent files** in the preview to remove an individual file from the Parent. Uploads accept one audio file up to 256 MiB at a time. If you use a reverse proxy, its request body limit must allow uploads of the intended size. Files with an existing name require explicit removal before uploading a replacement.
+
+Review each Child’s additions, replacements and removals before choosing **Force sync**. If a Child is unavailable or lacks space, you can wait or explicitly sync the remaining Children and preview again later to retry the pending ones. Separately check each player’s output and local volume calibration after syncing.
+
+The helper keeps replaced and removed files in the affected player’s `~/Music/UnicornTunes/.unicorntunes-recovery/backup-*/` directories. To recover, stop playback, use the backup’s `changes.json` to identify affected paths, restore the originals to their relative paths, and rescan that player. The backup directories consume space on the player. Retain them until you verify the sync. Update the playback helper so the recovery directory is excluded from local-file search and analysis.

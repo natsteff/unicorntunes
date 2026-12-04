@@ -289,6 +289,30 @@ class RoomTests(unittest.TestCase):
         self.app.device = ''
         self.assertIsNone(self.app.room_state(guest)['welcome_headline'])
 
+    def test_saved_offline_player_settings_do_not_change_the_session_player(self):
+        host, session = self.app.session('')
+        session['host'] = True
+        self.app.device = 'garage'
+        self.app.enabled = True
+        self.app.set_meta('player_names', {'garage': 'Garage', 'lounge': 'Lounge'})
+        self.app.set_meta('player_welcomes', {'garage': 'Welcome to Garage'})
+        self.app.action(host, '/api/host/player-welcome',
+                        {'device': 'lounge', 'welcome': 'Welcome to Lounge', 'accent': 'Lounge'})
+        self.app.action(host, '/api/host/player-headline-mode', {'device': 'lounge', 'enabled': True})
+        self.app.action(host, '/api/host/player-auto-start', {'device': 'lounge', 'enabled': False})
+        self.app.action(host, '/api/host/background',
+                        {'device': 'lounge', 'uri': 'spotify:album:' + 'a' * 22})
+        with self.assertRaises(f.Failure):
+            self.app.action(host, '/api/host/player-welcome', {'welcome': 'Missing player'})
+        self.assertTrue(self.app.enabled)
+        self.assertEqual(self.app.device, 'garage')
+        self.assertEqual(self.app.meta('player_welcomes'),
+                         {'garage': 'Welcome to Garage', 'lounge': 'Welcome to Lounge'})
+        self.assertEqual(self.app.meta('player_welcome_accents'), {'lounge': 'Lounge'})
+        self.assertEqual(self.app.meta('player_main_headline'), {'lounge': True})
+        self.assertEqual(self.app.meta('player_auto_start'), {'lounge': False})
+        self.assertEqual(self.app.background_default('lounge')['uri'], 'spotify:album:' + 'a' * 22)
+
     def test_new_gathering_resets_guarantee_retains_history_and_holds_uncertain(self):
         self.app.submit(self.sids[1], A)
         self.app.action(self.host, '/api/host/gathering', {})
