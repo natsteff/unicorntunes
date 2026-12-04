@@ -71,7 +71,7 @@ If you change a player’s address or regenerate its SSH host keys, repeat the f
 
 ## 4. Test from the host desk
 
-Open **Host Desk → Playback**, refresh players, and select the intended Spotify Connect player. Open **Player settings → Local-file player connection** and enter that board’s address, audio username, and SSH port. Enable the connection and click **Link selected player** for the first save. Wait for **Saved**, then click **Test connection**. Subsequent edits autosave. If you uploaded music, click **Scan library changes** and check the indexed track count.
+Refresh players in **Host Desk → Playback**, then choose the intended board in the **Player settings** dropdown. Open **Local-file player connection** and enter that board’s address, audio username, and SSH port. Enable the connection. Valid values save automatically, including the first connection and edits made while the player is offline. Wait for **Saved** before clicking **Test connection** when the player is online. If you uploaded music, click **Scan library changes** and check the indexed track count.
 
 Repeat for each managed player by choosing it in **Playback** before editing its connection. Connections and local library indexes are saved per player. Powering on either linked player can start the shared session when the room is idle. A second player that powers on during playback leaves the session in place. Use **Move session** in Playback to switch deliberately. Finish or remove outstanding local requests before moving.
 

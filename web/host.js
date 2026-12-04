@@ -306,7 +306,6 @@ function initializeHostDesk() {
     $('host-recovery-slot').append(recovery);$('host-spotify-slot').append(spotifyLink,saved.connection);
     $('local-player-panel').querySelector('summary').textContent='Local-file player connection';
     $('host-playlist-tools').querySelector('summary').textContent='Playlists available to guests';
-    $('local-config').querySelector('.local-binding-note').textContent='Linked to the player selected in Playback. Save this connection after changing its settings.';
     recovery.querySelector('h3').textContent='Player health & recovery';
     recovery.querySelector('p').textContent='Check health if the player disappears or cannot be controlled. Restarting Soloist may interrupt audio and leaves request handoff stopped.';
     $('refreshdevices').textContent='Refresh players';$('stop').textContent='Stop handoff';
@@ -414,7 +413,6 @@ function initializeHostDesk() {
         const playbackDevice=$('devices').value||current.device;
         const option=settingsOption();
         const name=option?.dataset.name;
-        $('local-bind').hidden=!!selected&&!!localSettingsFor(selected,current);
         if(typeof renderLocalPlayer==='function')renderLocalPlayer();
         $('host-editing-player').textContent=name?'Editing: '+name:'No player selected';
         const unavailable=option?.dataset.unavailable==='true';

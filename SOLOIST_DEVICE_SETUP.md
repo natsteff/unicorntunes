@@ -104,7 +104,7 @@ If the player is missing, check the Spotify picker first and inspect the user se
 
 For power-on start, managed shutdown, output controls, or local-file requests, install the [MPD service below](#install-optional-mpd-and-the-playback-helper) and follow [the Docker-to-player SSH setup](LOCAL_FILES.md). You can leave the music directory empty if you only want the managed controls.
 
-In Playback, select the board before opening **Player settings → Local-file player connection**. Enter its stable address, the audio username, and the SSH port. Enable the connection, click **Link selected player** for the first save, then click **Test connection**. Later edits to a saved connection autosave. Use **Scan library changes** only if you added local files.
+Select the board in the **Player settings** dropdown and open **Local-file player connection**. Enter its stable address, the audio username, and the SSH port. Enable the connection and wait for **Saved**. Valid settings save automatically, including the first connection and changes while the player is offline. Click **Test connection** when the board is online. Use **Scan library changes** only if you added local files.
 
 Confirm **Player settings → Power-on behavior → Start session on power-on**, and pick a default background playlist for that player if you want music to start with no requests. See [power-on validation](#start-a-session-on-power-on) and [graceful shutdown setup](#enable-graceful-shutdown).
 

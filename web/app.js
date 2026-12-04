@@ -421,14 +421,9 @@ function localConnection(){
 }
 const localConfigAutosave=bindSettingsAutosave($('local-config'),{
     status:$('local-config-save-status'),controls:localFields,scope:()=>localSettingsDevice(),
-    read:()=>localSettingsFor(localSettingsDevice())?localConnection():null,
+    read:()=>localSettingsDevice()?localConnection():null,
     apply:value=>api('/api/host/local-config',value)
 });
-$('local-bind').onclick=()=>{
-    const body=localConnection();
-    if(!body.device||!confirm('Link the local connection to the selected playback player?'))return;
-    localConfigAutosave.submit(body);
-};
 for(const action of ['test','scan'])$('local-'+action).onclick=async()=>{const device=localSettingsDevice();const b=$('local-'+action);b.disabled=true;$('local-status').textContent=action==='scan'?'Scanning…':'Connecting…';try{const result=await api('/api/host/local-'+action,{device});if(device!==localSettingsDevice())return;$('local-status').textContent=action==='scan'?result.count+' tracks indexed'+(result.loudness_error?' · analysis: '+result.loudness_error:result.loudness?.queued?' · incremental analysis queued':' · incremental analysis started'):'Connected · MPD '+result.state+' · local volume '+result.volume+(result.agent_version>=6?'':' · update the Unicorn Player agent for cached-volume analysis');if(action==='scan')await refreshLoudness();}catch(error){$('local-status').textContent=error.message;}finally{b.disabled=false;}};
 
 $('local-volume-apply').onclick=async()=>{if(!$('local-volume').reportValidity())return;const b=$('local-volume-apply');b.disabled=true;try{const result=await api('/api/host/local-volume',{volume:Number($('local-volume').value),device:localSettingsDevice()});if(localSettingsFor(localSettingsDevice())?.normalization_enabled)$('loudness-output').value=result.volume;$('local-status').textContent=(result.applied_volume!==undefined?'Local reference '+result.volume+' · MPD applied '+result.applied_volume:'Local volume saved: '+result.volume)+(result.live?' · applied to current local track.':' · applies to the next local track.');}catch(error){$('local-status').textContent=error.message;}finally{b.disabled=false;}};
