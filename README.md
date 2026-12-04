@@ -43,7 +43,7 @@ Select any screenshot to view it at full size. The examples use demo tracks and 
 You need:
 
 - A Docker host with Docker Compose and persistent storage.
-- A separate Spotify Connect playback device paired to the same Spotify Premium account you authorize in UnicornTunes. For a dedicated Linux player, follow the [dedicated player setup guide](SOLOIST_DEVICE_SETUP.md) to install Soloist, pair it, and optionally link it to Host Desk.
+- A separate Spotify Connect playback device paired to the same Spotify Premium account you authorize in UnicornTunes. For a dedicated Linux player, follow the [dedicated player setup guide](SOLOIST_DEVICE_SETUP.md) to install Soloist, pair it, and optionally link it to Host Desk. For a guided walkthrough with Codex, Claude Code, or a similar tool, use the [player setup agent prompt](PLAYER_SETUP_AGENT_PROMPT.md).
 - A Spotify Web API app and its Client ID. The Client ID, Soloist API key, and UnicornTunes host password serve different purposes.
 - A URL your guests can reach. Use trusted HTTPS for browser-based Spotify authorization and Apple Shortcuts. A loopback authorization option is available for HTTP installations.
 
