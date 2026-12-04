@@ -665,7 +665,7 @@ class RoomFeatures(RequestHistory):
                 'player_welcomes': welcomes if host else {},
                 'player_main_headline': headline_modes if host else {},
                 'player_background_shuffle': self.meta('player_background_shuffle', {}) if host else {},
-                'shutdown_progress': self.meta('shutdown_progress', {}) if host else {},
+                'shutdown_progress': self.visible_shutdown_progress() if host else {},
                 'end_session_device': self.end_session_device() if host else None,
                 'ended_session': self.meta('ended_session', {}) if host else {},
                 'shutdown_shortcut_configured': bool(host and self.meta('shutdown_shortcut', {})),

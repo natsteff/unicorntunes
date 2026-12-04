@@ -387,7 +387,7 @@ class LocalPlayback:
         elif result.get('offline') and elapsed >= 5:
             current['failures'] += 1
             if current['failures'] >= 2:
-                current.update(phase='offline', message=f'{self.player_display_name(device)} is offline after shutdown. Confirm it has finished shutting down before switching off the amp.')
+                current.update(phase='offline', completed_at=time.time(), message=f'{self.player_display_name(device)} is offline after shutdown. Confirm it has finished shutting down before switching off the amp.')
         if current['phase']=='waiting' and elapsed >= 90:
             current.update(phase='unknown', message=f'Shutdown completion could not be verified. Check {self.player_display_name(device)} before switching off the amp.')
         self.set_meta('shutdown_progress', progress)
@@ -455,13 +455,71 @@ class LocalPlayback:
         self.verified_background_context = None
         self.startup_settle_until = 0
 
+    def visible_shutdown_progress(self):
+        now = time.time()
+        return {device: item for device, item in self.meta('shutdown_progress', {}).items()
+                if not item.get('dismissed') and
+                (item.get('phase') != 'offline' or now < item.get('completed_at', item['accepted_at']) + 120)}
+
+    def dismiss_shutdown_notice(self, device, accepted_at):
+        progress = self.meta('shutdown_progress', {})
+        item = progress.get(device)
+        if item and item.get('accepted_at') == accepted_at and item.get('phase') in ('offline','unknown'):
+            item['dismissed'] = True
+            self.set_meta('shutdown_progress', progress)
+        return {'ok':True}
+
+    def shutdown_notice(self, device, scope):
+        return {'accepted_at':time.time(), 'phase':'waiting', 'failures':0, 'scope':scope,
+                'boot_id':self.meta('boot_start_status', {}).get(device, {}).get('boot_id'),
+                'message':f'{self.player_display_name(device)} is shutting down. Wait before switching off the amp.'}
+
+    def stop_mpd_for_shutdown(self, provider, status):
+        if status.get('state') == 'stop':
+            return
+        try:
+            provider.call('stop')
+            stopped = provider.call('status').get('state') == 'stop'
+        except f.Failure as error:
+            raise f.Failure('Could not stop local playback. Check the player and retry shutdown.') from error
+        if not stopped:
+            raise f.Failure('Local playback did not confirm it stopped. Check the player and retry shutdown.')
+
+    def request_player_poweroff(self, provider, status):
+        self.stop_mpd_for_shutdown(provider, status)
+        if provider.call('power_off').get('shutdown_accepted') is not True:
+            raise f.Failure('The player did not confirm the shutdown request.')
+
+    def shutdown_standby_player(self, device):
+        provider = self.linked_player(device)
+        if not provider or not provider.config.get('enabled'):
+            raise f.Failure('Select an available linked Unicorn Player.')
+        if device in (self.device, self.end_session_device()):
+            raise f.Failure('This player is the session target. Use End Session.')
+        progress = self.meta('shutdown_progress', {})
+        if progress.get(device, {}).get('phase') == 'waiting':
+            return {'shutdown_accepted':True}
+        online = self.api.call('/me/player/devices').get('devices', [])
+        target = next((item for item in online if item.get('id') == device and not item.get('is_restricted')), None)
+        if not target:
+            raise f.Failure('This player is unavailable. Refresh players and try again.')
+        status = provider.call('status')
+        if type(status.get('agent_version')) is not int or status['agent_version'] < 10:
+            raise f.Failure('Update this player’s playback helper to enable graceful shutdown.')
+        playback = self.api.call('/me/player')
+        if target.get('is_active') or (playback.get('device') or {}).get('id') == device or status.get('state') == 'play':
+            raise f.Failure('This player is active. Stop its playback or use End Session for the current session.')
+        self.request_player_poweroff(provider, status)
+        progress[device] = self.shutdown_notice(device, 'standby')
+        self.set_meta('shutdown_progress', progress)
+        self.boot_probe_devices.pop(device, None)
+        return {'shutdown_accepted':True}
+
     def finish_session_end(self, device, progress, *, shutdown=False, warning=''):
         now = time.time()
         gathering = self.meta('gathering') + 1
         if shutdown:
-            progress[device] = {'accepted_at':now, 'phase':'waiting', 'failures':0,
-                                'boot_id':self.meta('boot_start_status', {}).get(device, {}).get('boot_id'),
-                                'message':f'{self.player_display_name(device)} is shutting down. Wait before switching off the amp.'}
+            progress[device] = self.shutdown_notice(device, 'session')
             result = {'shutdown_accepted': True}
         else:
             progress.pop(device, None)
@@ -485,7 +543,7 @@ class LocalPlayback:
         self.request_playback_refresh()
         return result
 
-    def end_linked_session(self, device):
+    def end_linked_session(self, device, status=None):
         if not device or device != self.device or self.end_session_device() != device or not self.local_bound():
             raise f.Failure('Select the active session’s linked Unicorn Player before ending it.')
         progress = self.meta('shutdown_progress', {})
@@ -493,9 +551,7 @@ class LocalPlayback:
             return {'shutdown_accepted': True}
         self.stop_session_handoff()
         try:
-            result = self.local.call('power_off')
-            if result.get('shutdown_accepted') is not True:
-                raise f.Failure('The player did not confirm the shutdown request.')
+            self.request_player_poweroff(self.local, self.local.call('status') if status is None else status)
         except f.Failure as error:
             self.reason = self.error = ('Handoff stopped. Playback helper update needed for graceful shutdown.'
                                         if 'Unknown action' in str(error) else 'Handoff stopped. ' + str(error))
@@ -521,11 +577,12 @@ class LocalPlayback:
         self.stop_session_handoff()
         if device == self.device and self.local_bound():
             try:
-                helper = self.local.call('status').get('agent_version')
+                status = self.local.call('status')
+                helper = status.get('agent_version')
             except f.Failure:
                 helper = None
             if type(helper) is int and helper >= 10:
-                return self.end_linked_session(device)
+                return self.end_linked_session(device, status)
 
         warnings = []
         if self.local_active:

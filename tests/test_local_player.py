@@ -224,15 +224,58 @@ class LocalPlayerTests(unittest.TestCase):
         with self.assertRaises(f.Failure):
             self.app.action(self.sid, route, {'device':'other','confirm':True})
         self.app.local.call.assert_not_called()
-        self.app.local.call.side_effect = [{'agent_version': 10}, {}]
+        self.app.local.call.side_effect = [{'agent_version': 10, 'state':'stop'}, {}]
         with self.assertRaises(f.Failure):
             self.app.action(self.sid, route, {'device':'speaker','confirm':True})
         self.assertEqual(self.app.db.execute('SELECT state FROM songs').fetchone()[0], 'waiting')
-        self.app.local.call.side_effect = [{'agent_version': 10}, {'shutdown_accepted':True}]
+        self.app.local.call.side_effect = [{'agent_version': 10, 'state':'pause'}, {}, {'state':'stop'}, {'shutdown_accepted':True}]
         self.app.action(self.sid, route, {'device':'speaker','confirm':True})
         self.assertEqual(self.app.db.execute('SELECT state FROM songs').fetchone()[0], 'removed')
         self.assertEqual(self.app.meta('gathering'), 2)
         self.assertFalse(self.app.enabled)
+
+    def test_standby_shutdown_checks_ownership_and_stops_only_target(self):
+        self.app.device = 'garage'
+        self.app.enabled = True
+        route = '/api/host/shutdown-standby'
+        for device in ('garage', 'lounge'):
+            self.app.action(self.sid, '/api/host/local-config',
+                            dict(enabled=True, host=device+'.example', user='audio', port=22, device=device, volume=50))
+        garage = self.app.linked_player('garage')
+        garage.call = Mock()
+        lounge = self.app.linked_player('lounge')
+        lounge.call = Mock()
+        with self.assertRaisesRegex(f.Failure, 'Use End Session'):
+            self.app.action(self.sid, route, {'device':'garage', 'confirm':True})
+        garage.call.assert_not_called()
+        self.app.api.api.call.side_effect = [
+            {'devices':[{'id':'lounge'}]}, {'device':{'id':'garage'}},
+            {'devices':[{'id':'lounge'}]}, {'device':{'id':'garage'}}]
+        lounge.call.side_effect = [{'agent_version':10,'state':'pause'}, {}, {'state':'pause'},
+                                   {'agent_version':10,'state':'pause'}, {}, {'state':'stop'}, {'shutdown_accepted':True}]
+        body = {'device':'lounge', 'confirm':True}
+        with self.assertRaisesRegex(f.Failure, 'did not confirm'):
+            self.app.action(self.sid, route, body)
+        self.assertEqual([call.args[0] for call in lounge.call.call_args_list], ['status','stop','status'])
+        gathering = self.app.meta('gathering')
+        self.app.action(self.sid, route, body)
+        self.assertEqual([call.args[0] for call in lounge.call.call_args_list][-4:], ['status','stop','status','power_off'])
+        self.assertTrue(self.app.enabled)
+        self.assertEqual(self.app.device, 'garage')
+        self.assertEqual(self.app.meta('gathering'), gathering)
+        garage.call.assert_not_called()
+
+    def test_shutdown_notice_lifetime_and_dismissal(self):
+        self.app.set_meta('shutdown_progress', {'garage':{'phase':'offline','accepted_at':100,'completed_at':110},
+                                                 'lounge':{'phase':'unknown','accepted_at':100}})
+        with patch('local_player.time.time', return_value=229):
+            self.assertIn('garage', self.app.visible_shutdown_progress())
+            self.app.dismiss_shutdown_notice('lounge', 99)
+            self.assertIn('lounge', self.app.visible_shutdown_progress())
+            self.app.dismiss_shutdown_notice('lounge', 100)
+            self.assertNotIn('lounge', self.app.visible_shutdown_progress())
+        with patch('local_player.time.time', return_value=230):
+            self.assertNotIn('garage', self.app.visible_shutdown_progress())
 
     def test_end_session_works_for_running_and_stopped_standard_players(self):
         for running, player_state in ((True, True), (False, False)):

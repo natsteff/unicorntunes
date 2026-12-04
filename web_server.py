@@ -643,6 +643,9 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
             "SELECT 1 FROM songs WHERE uri LIKE 'local:%' AND state IN ('waiting','sending','accepted','queued','uncertain')"
         ).fetchone():
             raise f.Failure('Finish or remove outstanding local requests before moving to another player.')
+        progress = self.meta('shutdown_progress', {})
+        if progress.get(device, {}).get('phase') == 'waiting':
+            raise f.Failure('Wait for this player’s shutdown to finish before starting it again.')
         self.enabled = False
         self.shuffle_disable_retry = None
         self.background_armed = False
@@ -656,6 +659,9 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
             raise f.Failure('Player unavailable. Refresh devices and check that Soloist is running.')
         if self.meta('ended_session'):
             self.set_meta('ended_session', {})
+        if device in progress:
+            del progress[device]
+            self.set_meta('shutdown_progress', progress)
         names = self.meta('player_names', {})
         if selected.get('name') and names.get(device) != selected['name']:
             self.set_meta('player_names', dict(names, **{device:selected['name']}))
@@ -958,6 +964,15 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
             self.accepting = accepting
             if self.startup_pending:
                 self.startup_pending['accepting'] = accepting
+        elif route == '/api/host/shutdown-standby':
+            if body.get('confirm') is not True or not isinstance(body.get('device'), str):
+                raise f.Failure('Confirm the selected standby player before shutting it down.')
+            return self.shutdown_standby_player(body['device'])
+        elif route == '/api/host/dismiss-shutdown':
+            device = body.get('device')
+            if not isinstance(device, str):
+                raise f.Failure('Choose a player shutdown notice.')
+            return self.dismiss_shutdown_notice(device, body.get('accepted_at'))
         elif route == '/api/host/end-session':
             if body.get('confirm') is not True:
                 raise f.Failure('Confirm before shutting down the player and archiving the queue.')

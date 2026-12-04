@@ -337,7 +337,7 @@ $('save').onclick=async()=>{
     try{await api('/api/host/start',body);}
     catch(e){error=e.message;}
     try{
-        settingsDirty=false;
+        if(!error)settingsDirty=false;
         await refreshAfterPlaybackAction();
         if(profile&&state.gathering!==gathering){
             submitted.clear();

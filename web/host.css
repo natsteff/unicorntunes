@@ -86,3 +86,7 @@
 #host .background-selection{margin:0;color:#f2f2f2;font-size:14px;font-weight:600;overflow-wrap:anywhere}
 #host .background-selection:empty{display:none}
 .profile-background .background-selection{margin:4px 0 6px}
+
+.host-start-actions { margin-top: 18px; align-items: center; }
+.host-start-actions #host-start-slot { margin-top: 0; }
+@media(max-width:600px){.host-start-actions { align-items: stretch; }}

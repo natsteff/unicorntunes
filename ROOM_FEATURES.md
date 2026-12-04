@@ -27,7 +27,9 @@ Save named profiles in **Gathering Setup**, then choose one under **Playback →
 
 A profile holds the background context, fair-queue and request rules, and guest theme and search shortcuts. The active gathering uses a copy. Editing or deleting the saved profile leaves the active copy and play history intact. **Use everyday settings** applies ordinary rules and preserves waiting requests and current Tonight stats. **Continue current gathering** resumes the active profile. Player blocklists apply across gatherings, with existing room-wide entries inherited until the player has its own saved lists.
 
-Use **Playback → End Session** to close a running or stopped gathering. It clears remaining requests, resets the gathering and protected turns, and preserves history. On a standard Spotify Connect player it stops playback on the current session’s device. If Spotify cannot confirm playback stopped, the gathering still ends and Host Desk shows a warning. Linked players with a supported helper shut down gracefully.
+Use **Playback → End Session** to close a running or stopped gathering. It clears remaining requests, resets the gathering and protected turns, and preserves history. On a standard Spotify Connect player it stops playback on the current session’s device. If Spotify cannot confirm playback stopped, the gathering still ends and Host Desk shows a warning. Linked players with a supported helper stop local playback before powering off. The shutdown notice stays visible while the check runs. Confirmed shutdown notices can be dismissed and expire after two minutes. An unverified shutdown warning remains until dismissed or resolved.
+
+To turn off an idle linked player while a different player owns the session, choose it in **Playback** and use **Shut down selected player** beside **Move session here**. The current player keeps playing, and requests and gathering settings stay in place.
 
 ## Host configuration
 

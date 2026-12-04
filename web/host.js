@@ -127,13 +127,14 @@ function initializeHostDesk() {
             <label for="host-gathering-choice">Gathering profile <span class="muted">(optional)</span></label>
             <select id="host-gathering-choice" aria-describedby="host-gathering-help"><option value="">Use everyday settings</option></select>
             <p class="muted" id="host-gathering-help">Create or edit profiles in the <strong>Gathering Setup</strong> tab.</p>
-            <p id="host-pending" role="status" hidden></p><div id="host-start-slot"></div><p id="host-start-help" class="muted"></p>
+            <p id="host-pending" role="status" hidden></p><div class="host-help-links host-start-actions"><div id="host-start-slot"></div><button id="host-shutdown-standby" type="button" class="secondary" hidden>Shut down selected player</button></div><p id="host-start-help" class="muted"></p>
+            <p id="host-standby-status" class="host-shutdown-callout" role="status"></p><button id="host-standby-dismiss" type="button" class="secondary" hidden>Dismiss shutdown notice</button>
           </div>
           <div class="host-card"><h4>During playback</h4>
             <div class="host-action-row"><div id="host-pause-slot"></div><p id="host-pause-help">Pause audio and stop automatic request handoff.</p></div>
             <div class="host-action-row"><div id="host-skip-slot"></div><p>Play the next request; if none is waiting, advance Spotify.</p></div>
             <div class="host-action-row"><div id="host-stop-slot"></div><p>Stop automatic handoff. Music already playing continues.</p></div>
-            <div class="host-action-row"><button id="host-end-session" type="button" class="host-danger">End Session</button><p id="host-end-help">Clear remaining requests and reset the gathering.</p></div><p id="host-end-status" class="host-shutdown-callout" role="status"></p>
+            <div class="host-action-row"><button id="host-end-session" type="button" class="host-danger">End Session</button><p id="host-end-help">Clear remaining requests and reset the gathering.</p></div><p id="host-end-status" class="host-shutdown-callout" role="status"></p><button id="host-end-dismiss" type="button" class="secondary" hidden>Dismiss shutdown notice</button>
           </div>
         </div>
         <p id="host-background-status" role="status"></p>
@@ -374,6 +375,7 @@ function initializeHostDesk() {
         renderVolumeControls(current);
         refreshRunningVolumes(current);
         renderShutdownProgress(current);
+        renderStandbyShutdown(current);
         $('host-restrict-playlists').checked=current.restrict_playlists!==false;
         const expiry=current.soloist_expiry_warning;
         $('host-soloist-expiry').hidden=!expiry;
@@ -791,13 +793,15 @@ function initializeHostDesk() {
             status.dataset.scope=scope;
             delete status.dataset.error;
         }
-        const progress=!current.enabled?current.shutdown_progress?.[device]:null;
+        const savedProgress=current.shutdown_progress?.[device];
+        const progress=!current.enabled&&savedProgress?.scope!=='standby'?savedProgress:null;
+        renderShutdownDismiss('host-end-dismiss', device, progress);
         const recorded=current.ended_session;
         const ended=!current.enabled&&current.handoff?.status!=='Starting'&&Boolean(recorded?.device)&&(!device||recorded.device===device)&&
             recorded.gathering===current.gathering&&!current.queue?.length;
         const busy=button.dataset.busy==='true';
         const ending=busy||progress?.phase==='waiting';
-        const complete=!ending&&(ended||progress?.phase==='offline');
+        const complete=!ending&&ended;
         button.disabled=!device||ending||complete;
         button.textContent=ending?'Ending Session…':complete?'Session Ended':'End Session';
         button.classList.toggle('is-ending',ending);
@@ -810,13 +814,66 @@ function initializeHostDesk() {
             status.textContent=progress?.message?.replaceAll('Pine64',current.player_names?.[device]||'Unicorn Player')
                 ||(busy?'Ending session…':ended?recorded.message||'Session ended.':'');
         }
-        if(ending&&!shutdownRefreshTimer){
+        if(ending)scheduleShutdownRefresh();
+    }
+    function scheduleShutdownRefresh(){
+        if(!shutdownRefreshTimer){
             shutdownRefreshTimer=setTimeout(async()=>{
                 shutdownRefreshTimer=null;
                 if(state.host)await refresh();
             },1200);
         }
     }
+    function renderShutdownDismiss(id, device, notice){
+        const button=$(id);
+        button.hidden=!['offline','unknown'].includes(notice?.phase);
+        button.onclick=button.hidden?null:protectedAction(async()=>{
+            await api('/api/host/dismiss-shutdown',{device,accepted_at:notice.accepted_at});
+            await refresh();
+        });
+    }
+    let standbyCheck=null, standbyBusy='', standbyError=null;
+    function renderStandbyShutdown(current){
+        const option=$('devices').selectedOptions[0], device=option?.value;
+        const button=$('host-shutdown-standby');
+        const progress=current.shutdown_progress?.[device];
+        const notice=progress?.scope==='standby'?progress:null;
+        const status=$('host-standby-status');
+        status.textContent=notice?.message||(standbyBusy===device?'Requesting shutdown…':
+            standbyError?.device===device?standbyError.message:'');
+        renderShutdownDismiss('host-standby-dismiss',device,notice);
+        if(notice?.phase==='waiting')scheduleShutdownRefresh();
+        const config=localSettingsFor(device,current);
+        const eligible=Boolean(device&&config?.enabled&&device!==current.device&&device!==endTarget(current)&&
+            option.dataset.active==='false'&&option.dataset.unavailable!=='true'&&!notice&&!standbyBusy);
+        if(!eligible){
+            standbyCheck=null;
+            button.hidden=true;
+            return;
+        }
+        const key=JSON.stringify([device,config.host,config.port,config.user]);
+        if(standbyCheck?.key!==key){
+            const check={key, supported:false};
+            standbyCheck=check;
+            api('/api/host/playback-helper',{device}).then(result=>{
+                if(standbyCheck===check){check.supported=result.shutdown_supported===true;renderStandbyShutdown(state);}
+            }).catch(()=>{});
+        }
+        button.hidden=!standbyCheck.supported;
+    }
+    $('host-shutdown-standby').onclick=async()=>{
+        const device=selectedDevice();
+        const name=$('devices').selectedOptions[0]?.dataset.name||'the selected player';
+        const owner=state.player_names?.[endTarget(state)]||'the current player';
+        const detail=state.enabled?' The session will continue on '+owner+'.':'';
+        if(!device||!confirm('Shut down '+name+'?'+detail))return;
+        standbyBusy=device;
+        standbyError=null;
+        renderStandbyShutdown(state);
+        try{await api('/api/host/shutdown-standby',{device,confirm:true});}
+        catch(error){standbyError={device,message:error.message};}
+        finally{standbyBusy='';await refresh();}
+    };
     $('host-end-session').onclick=async event=>{
         const button=event.currentTarget, device=endTarget(state);
         if(!device)return;

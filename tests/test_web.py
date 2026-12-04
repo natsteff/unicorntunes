@@ -149,7 +149,7 @@ class WebTests(unittest.TestCase):
 
         def local_call(action):
             calls.append(action)
-            return {'shutdown_accepted': True}
+            return {'state':'stop'} if action=='status' else {'shutdown_accepted': True}
 
         self.app.local.call = local_call
         self.app.submit(self.sessions[0], A)
@@ -195,7 +195,7 @@ class WebTests(unittest.TestCase):
         self.app.local_config['host'] = ''
         self.assertEqual(calls, [])
 
-        self.app.local.call = lambda action: {'shutdown_accepted': False}
+        self.app.local.call = lambda action: {'state':'stop'} if action=='status' else {'shutdown_accepted': False}
         self.assertEqual(request('POST')[0], 409)
         self.assertEqual([row['uri'] for row in self.app.queue('')], [A])
         self.assertEqual(request('GET')[1]['phase'], 'idle')
@@ -204,7 +204,7 @@ class WebTests(unittest.TestCase):
         self.assertEqual(request('POST')[0], 202)
         self.assertEqual(request('POST')[0], 202)
         self.assertEqual(request('GET')[1]['phase'], 'waiting')
-        self.assertEqual(calls, ['power_off'])
+        self.assertEqual(calls, ['status', 'power_off'])
         self.assertEqual(self.app.queue(''), [])
         self.assertEqual(self.app.meta('gathering'), gathering + 1)
         progress = self.app.meta('shutdown_progress')
@@ -213,7 +213,7 @@ class WebTests(unittest.TestCase):
         self.app.update_shutdown_probe('speaker', {'offline': True})
         self.assertEqual(request('GET')[1]['phase'], 'unknown')
         self.assertEqual(request('POST')[1]['phase'], 'unknown')
-        self.assertEqual(calls, ['power_off'])
+        self.assertEqual(calls, ['status', 'power_off'])
         replacement = self.app.action(host, create, {})['token']
         self.assertEqual(request('GET')[0], 403)
         self.assertEqual(request('GET', auth=replacement)[1]['phase'], 'unknown')
