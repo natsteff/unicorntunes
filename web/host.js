@@ -86,7 +86,9 @@ function initializeHostDesk() {
     if (window.renderHostDesk) return;
     const $ = id => document.getElementById(id);
     const controls = $('controls');
-    const selectedDevice=()=>$('devices').value||'';
+    let playerSettingsSelection='';
+    const selectedDevice=()=>localSettingsDevice();
+    const settingsOption=()=>Array.from($('devices').options).find(option=>option.value===selectedDevice());
     let shortcutBusy=false;
     const saved = {};
     for (const id of ['room-host-tools','local-player-panel','host-playlist-tools','connection','devices','accepting','save','stop','refreshdevices','pause','skip','logout']) saved[id] = $(id);
@@ -168,7 +170,8 @@ function initializeHostDesk() {
         </section>
       </section>
       <section id="host-panel-player" class="host-panel" role="tabpanel" aria-labelledby="host-tab-player" tabindex="0" hidden>
-        <div class="host-panel-heading"><h3>Player settings</h3><p><strong id="host-editing-player">No player selected</strong></p><p>Choose the player you want to configure in Playback.</p></div>
+        <div class="host-panel-heading"><h3>Player settings</h3><p><strong id="host-editing-player">No player selected</strong></p><label for="host-settings-device">Choose a player to configure</label>
+          <select id="host-settings-device"></select><p class="muted" id="host-settings-availability" role="status"></p></div>
         <div class="host-card">
           <form id="host-player-alias-form" class="host-settings-form">
             <label for="host-player-alias">Player Alias Name</label>
@@ -371,6 +374,7 @@ function initializeHostDesk() {
             current.local_player.device!==current.device||location.protocol!=='https:';
         if(!accountLoaded)checkAccount();
         if(typeof offerHomeScreenInstall==='function')offerHomeScreenInstall(true);
+        renderPlayerPicker(current);
         renderPlayerAliases(current);
         renderVolumeControls(current);
         refreshRunningVolumes(current);
@@ -406,11 +410,21 @@ function initializeHostDesk() {
         $('host-pause-help').textContent=current.now&&!current.now.playing?'Resume audio only. Start session separately to enable requests.':'Pause audio and stop automatic request handoff.';
         $('host-start-reminder').textContent=running?'Session running.':($('devices').value?'Check speakers and select Start session when ready.':'Power on the player and refresh the list.');
         const background=current.background_music||{};
-        const selected=$('devices').value||current.device;
-        const name=$('devices').selectedOptions[0]?.dataset.name;
+        const selected=selectedDevice();
+        const playbackDevice=$('devices').value||current.device;
+        const option=settingsOption();
+        const name=option?.dataset.name;
         $('local-bind').hidden=!!selected&&!!localSettingsFor(selected,current);
         if(typeof renderLocalPlayer==='function')renderLocalPlayer();
         $('host-editing-player').textContent=name?'Editing: '+name:'No player selected';
+        const unavailable=option?.dataset.unavailable==='true';
+        $('host-settings-availability').textContent=unavailable?
+            'Saved settings are available. Live controls require the player to appear in Spotify.':'';
+        for(const id of ['local-test','local-scan','loudness-refresh','loudness-cancel','loudness-enabled','loudness-target',
+            'loudness-output','player-diagnostics','player-restart','host-helper-check','host-volume-refresh']){
+            $(id)?.toggleAttribute('inert',unavailable);
+        }
+
         renderGatheringProfiles(current);
         renderPlayerBlocklists(current, selectedDevice());
         const limitDraft=waitingLimitEditor.draft();
@@ -433,25 +447,27 @@ function initializeHostDesk() {
         $('host-gathering-background-name').textContent=backgroundSelectionLabel(overrideInput,
             overrideInput===currentOverride.uri?currentOverride.name:'');
         $('host-house-name').textContent=currentHouse.name||'';
-        $('host-default-player').textContent=$('devices').selectedOptions[0]?.dataset.name||'Select a player in Playback.';
-        const effective=currentOverride.uri?currentOverride:playerDefault.uri?playerDefault:currentHouse;
+        $('host-default-player').textContent=name||'Choose a player to configure.';
+        const playbackDefault=background.defaults?.[playbackDevice]||{};
+        const effective=currentOverride.uri?currentOverride:playbackDefault.uri?playbackDefault:currentHouse;
         $('host-background-warning').hidden=!!effective.uri;
-        const source=effective===currentOverride?'gathering override':effective===playerDefault?'player default':'house background playlist';
+        const source=effective===currentOverride?'gathering override':effective===playbackDefault?'player default':'house background playlist';
         const restrictedBackground=current.restricted_background_playlists?.includes(effective.uri);
         $('host-background-status').textContent=(restrictedBackground?
             'The saved background playlist is hidden by the owned and collaborative playlist setting. The selection was kept. Choose an eligible playlist or change the setting.':null)||
-            (current.device===selected&&(background.message||health.background_message))||
+            (current.device===playbackDevice&&(background.message||health.background_message))||
             (effective.uri?'Background music uses the '+source+(effective.name?' · '+effective.name:''):'');
         const startingGathering=Boolean(current.gathering_profiles?.[gatheringChoice.value]);
         const startingEveryday=!gatheringChoice.value&&Boolean(current.active_gathering?.id);
         $('host-gathering-choice').disabled=starting||window.hostStartPending;
-        $('save').disabled=starting||window.hostStartPending;
+        const playbackUnavailable=$('devices').selectedOptions[0]?.dataset.unavailable==='true';
+        $('save').disabled=playbackUnavailable||starting||window.hostStartPending;
         $('save').textContent=(starting||window.hostStartPending)?'Starting…':(startingGathering||!running||startingEveryday)?'Start session':moving?'Move session here':dirty?'Apply & restart session':'Restart session';
         $('save').classList.toggle('secondary',running&&!dirty&&!moving&&!startingGathering&&!startingEveryday);
         $('save').hidden=running&&!dirty&&!moving&&!startingGathering&&!startingEveryday;
         $('host-pending').hidden=!dirty;
         $('host-pending').textContent='Changes not yet applied. '+(running?'Moving or restarting can affect playback.':'Start the session to apply them.');
-        $('host-start-help').textContent=startingGathering?'Start the selected gathering and reset Tonight stats and protected turns.':startingEveryday?'Use everyday rules and keep waiting requests.':running?(moving?'Move playback and future requests to the selected player.':'Session running. Choose another player above to move the session.'):'Activate the selected player and enable automatic requests. Shuffle and repeat are turned off.';
+        $('host-start-help').textContent=playbackUnavailable?'This player is unavailable. Power it on and refresh players to start playback.':startingGathering?'Start the selected gathering and reset Tonight stats and protected turns.':startingEveryday?'Use everyday rules and keep waiting requests.':running?(moving?'Move playback and future requests to the selected player.':'Session running. Choose another player above to move the session.'):'Activate the selected player and enable automatic requests. Shuffle and repeat are turned off.';
     };
     let accountTimer, accountLoading=false, accountLoaded=false;
     function showAccount(value){const label=value.status==='verified'?value.display_name:value.status==='not_connected'?'Not connected':'Unable to verify';$('host-account-summary').textContent='Spotify account: '+label;$('host-playback-account').textContent=value.status==='verified'?value.display_name:'';$('host-account-details').textContent=label+(value.verified_at?' · Verified '+new Date(value.verified_at*1000).toLocaleString():'');}
@@ -578,15 +594,34 @@ function initializeHostDesk() {
     const aliasField=$('host-player-alias'), aliasStatus=$('host-player-alias-status');
     const aliasForm=$('host-player-alias-form'), aliasSave=aliasForm.querySelector('[type="submit"]');
     let aliasDevice='', aliasDirty=false, aliasSaving=false;
+    function renderPlayerPicker(current){
+        const picker=$('host-settings-device');
+        const options=Array.from($('devices').options);
+        const active=options.find(option=>option.value===current.device&&current.enabled)
+            ||options.find(option=>option.dataset.active==='true');
+        const next=options.some(option=>option.value===playerSettingsSelection)?playerSettingsSelection:
+            active?.value||$('devices').value||options[0]?.value||'';
+        const entries=options.map(option=>{
+            const name=current.player_aliases?.[option.value]||option.dataset.reportedName||option.textContent;
+            const suffix=option.dataset.availability==='offline'?' · Offline':
+                option.dataset.availability==='unknown'?' · Availability unknown':'';
+            return new Option(name+(option===active?' - ACTIVE PLAYER':'')+suffix,option.value);
+        });
+        picker.replaceChildren(...entries);
+        picker.value=next;
+        picker.disabled=!entries.length;
+    }
     function renderPlayerAliases(current){
         for(const option of $('devices').options){
             const reported=option.dataset.reportedName;
             if(!reported)continue;
             const name=current.player_aliases?.[option.value]||reported;
             option.dataset.name=name;
-            option.textContent=name+(option.dataset.active==='true'?' · active':'');
+            const availability=option.dataset.availability;
+            option.textContent=name+(availability==='offline'?' · offline':availability==='unknown'?' · availability unknown':
+                option.dataset.active==='true'?' · active':'');
         }
-        const option=$('devices').selectedOptions[0], device=option?.value||'';
+        const option=settingsOption(), device=option?.value||'';
         if(device!==aliasDevice){
             aliasDevice=device;
             aliasDirty=false;
@@ -714,7 +749,7 @@ function initializeHostDesk() {
     const modeAutosave=bindPlayerToggle(mainMode,'host-headline-mode-status','/api/host/player-headline-mode');
     const shuffleAutosave=bindPlayerToggle(shuffleControl,'host-background-shuffle-status','/api/host/player-background-shuffle');
     function renderPlayerCopy(current, selected){
-        const name=$('devices').selectedOptions[0]?.dataset.name;
+        const name=settingsOption()?.dataset.name;
         const value=current.player_welcomes?.[selected];
         const inherited=name?'Welcome to '+name:'';
         const draft=welcomeAutosave.draft();
@@ -862,7 +897,7 @@ function initializeHostDesk() {
         button.hidden=!standbyCheck.supported;
     }
     $('host-shutdown-standby').onclick=async()=>{
-        const device=selectedDevice();
+        const device=$('devices').value;
         const name=$('devices').selectedOptions[0]?.dataset.name||'the selected player';
         const owner=state.player_names?.[endTarget(state)]||'the current player';
         const detail=state.enabled?' The session will continue on '+owner+'.':'';
@@ -938,9 +973,9 @@ function initializeHostDesk() {
     pulseLevel.oninput=()=>{pulseLevel.dataset.dirty='true';};
 
     function renderVolumeControls(current){
-        const option=current.host?$('devices').selectedOptions[0]:null;
+        const option=current.host?settingsOption():null;
         const device=option?.value||'';
-        const localLinked=!!device&&!!localSettingsFor(device,current)?.enabled;
+        const localLinked=!!device&&option?.dataset.unavailable!=='true'&&!!localSettingsFor(device,current)?.enabled;
         const changed=volumeDevice!==device||outputAvailable!==localLinked;
         $('host-volume-device').textContent=option?.dataset.name||'Choose a player in Playback.';
         if(changed){
@@ -1034,6 +1069,10 @@ function initializeHostDesk() {
             if(generation===outputGeneration)reportOutput(result);
         }catch(error){if(generation===outputGeneration)pulseStatus.textContent=error.message;}
         finally{outputBusy=false;pulseSave.disabled=!outputSink;}
+    };
+    $('host-settings-device').onchange=event=>{
+        playerSettingsSelection=event.target.value;
+        renderHostDesk(state,settingsDirty);
     };
     $('devices').addEventListener('change',()=>window.renderHostDesk(window.hostDeskState||{},true));
 }

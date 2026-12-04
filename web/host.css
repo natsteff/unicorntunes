@@ -90,3 +90,5 @@
 .host-start-actions { margin-top: 18px; align-items: center; }
 .host-start-actions #host-start-slot { margin-top: 0; }
 @media(max-width:600px){.host-start-actions { align-items: stretch; }}
+
+#host button[inert] { opacity: .5; cursor: default; }

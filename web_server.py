@@ -1296,13 +1296,26 @@ def handler(app):
                         elif parsed.path == '/api/host/devices':
                             if not session['host']:
                                 raise PermissionError('Host access required.')
-                            devices = app.api.call('/me/player/devices').get('devices', [])
+                            discovery_error = ''
+                            try:
+                                devices = app.api.call('/me/player/devices').get('devices', [])
+                            except f.Failure:
+                                devices = []
+                                discovery_error = 'Spotify availability could not be verified. Saved settings are still available.'
                             names = app.meta('player_names', {})
                             updated_names = dict(names, **{item['id']: item['name'] for item in devices
                                               if item.get('id') and item.get('name') and not item.get('is_restricted')})
                             if updated_names != names:
                                 app.set_meta('player_names', updated_names)
-                            payload = {'devices': devices}
+                            known = set(updated_names) | set(app.additional_locals)
+                            known.update(app.meta('player_aliases', {}))
+                            known.update(device for device in (app.primary_local_config.get('device'), app.device) if device)
+                            discovered = {item.get('id') for item in devices if not item.get('is_restricted')}
+                            payload = {'devices': devices + [
+                                {'id':device, 'name':updated_names.get(device, 'Saved player'),
+                                 'availability':'unknown' if discovery_error else 'offline'}
+                                for device in sorted(known - discovered)
+                            ], 'discovery_error': discovery_error}
                         else:
                             raise LookupError('Not found.')
                     self.respond(200, payload, cookie=sid)
