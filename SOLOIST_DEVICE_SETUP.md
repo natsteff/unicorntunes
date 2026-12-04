@@ -1,56 +1,145 @@
-# Playback-device setup and rebuild guide
+# Set up a dedicated UnicornTunes player
 
-UnicornTunes uses a Docker-hosted web application and a separate Linux playback device connected to the stereo. Spotify Soloist handles Spotify audio. The optional MPD local-file player supports mixed-source search and coordinated playback; audible calibration and reboot behavior still require validation on each installation.
+UnicornTunes runs on a Docker host. A separate player runs Spotify Soloist and sends audio to your stereo. Start with Spotify playback, then add the managed connection if you want local files, power-on start, or graceful shutdown. One UnicornTunes installation can save several player connections and runs one shared queue and one active session.
 
-Machine-specific addresses, usernames, exact installed unit settings and validation observations are kept in the private installation record, outside version control. Substitute your own values in the commands below.
+## 1. Set up the board and audio
 
-## Base system and audio
+Use an OS image built for your board. The setup has been exercised on Pine64 with Armbian. For a **Raspberry Pi 3**, start with a fresh **64-bit Raspberry Pi OS Lite (Debian Trixie)** image and Soloist’s Linux ARM64 build. Spotify tests that build primarily on the Raspberry Pi 3 Model A+ with Trixie. The complete UnicornTunes setup below still needs a run on our Pi 3. [Raspberry Pi OS documentation](https://www.raspberrypi.com/documentation/computers/os.html) · [Spotify’s Linux requirements](https://developer.spotify.com/documentation/soloist/tutorials/getting-started#linux)
 
-1. Install a Soloist-supported Linux distribution and architecture.
-2. Create a dedicated non-root service user and configure networking.
-3. Configure PulseAudio or another supported audio server in that user's session. Verify audio at the stereo before adding playback software.
-4. Ensure the user services/audio session can start after reboot without an interactive SSH login. Record the distribution-specific user-service persistence setup used on your system.
+1. In the imager or OS setup, give the board a unique hostname, create a non-root audio user, and enable SSH. Run Soloist and the optional MPD service as the same user throughout this guide.
+2. Connect the board to the LAN and reserve a stable address in your router. Ethernet is useful during setup. For Wi-Fi, confirm the board reaches the network on its own before disconnecting Ethernet. Keep the Spotify app you’ll pair from on the same local network.
+3. Sign in as the audio user and check the OS, userspace architecture, and addresses.
 
-Useful inspection commands:
+   ```sh
+   cat /etc/os-release
+   uname -m
+   dpkg --print-architecture
+   ip -br addr
+   sudo loginctl enable-linger "$(id -un)"
+   ```
+
+   On Debian-family systems, use the ARM64 build for `arm64` userspace and the ARM32 build for supported ARMv7 `armhf` userspace. Use the x86-64 build for `amd64`. The board model or kernel architecture alone can be misleading when the OS uses 32-bit userspace. The bundled update helper downloads ARM64 builds. Use the manual update procedure on other architectures. [Spotify Soloist downloads](https://developer.spotify.com/documentation/soloist/reference/downloads-and-updates)
+
+4. Connect the intended HDMI, analog, or DAC output, with the amplifier low. Check the default audio sink as the audio user. For a Debian-family Lite image without an audio server, the PulseAudio route matches the reference MPD setup:
+
+   ```sh
+   sudo apt-get update
+   sudo apt-get install --no-install-recommends pulseaudio pulseaudio-utils alsa-utils curl
+   systemctl --user enable --now pulseaudio.socket
+   pactl info
+   pactl list short sinks
+   ```
+
+   If the OS already uses PipeWire, keep its existing setup and verify the PulseAudio-compatible endpoint with `pactl info` before adding MPD. If the default sink is wrong, use `pactl set-default-sink SINK_NAME` with the actual sink listed above. Test audio with `paplay /path/to/test.wav`, using a WAV file you copied to the player, before troubleshooting Spotify. [Spotify Soloist audio output](https://developer.spotify.com/documentation/soloist/concepts/overview#audio-output)
+
+## 2. Install Spotify Soloist
+
+Generate a Soloist API key using a Spotify Premium account and download the archive for your OS from Spotify. The Soloist key starts the player. UnicornTunes uses its own Spotify Web API Client ID and OAuth authorization on the Docker host. Pair the player with the same Spotify account authorized in UnicornTunes. [Spotify Soloist getting started](https://developer.spotify.com/documentation/soloist/tutorials/getting-started) · [Official downloads](https://developer.spotify.com/documentation/soloist/reference/downloads-and-updates)
+
+Run as the audio user. This example downloads the official ARM64 archive. For other systems, use the matching archive from Spotify’s download page.
 
 ```sh
-uname -m
-cat /etc/os-release
-hostname -I
-pactl info | grep -E 'Server Name|Default Sink'
+soloist_download=$(mktemp -d)
+cd "$soloist_download"
+curl -fL -o soloist.tar.gz https://soloist-builds.spotifycdn.com/soloist_release_arm64.tar.gz
+tar -xzf soloist.tar.gz
+install -d -m 700 "$HOME/.local/bin" "$HOME/.config/soloist" "$HOME/.config/systemd/user"
+install -m 755 ./soloist "$HOME/.local/bin/soloist"
+"$HOME/.local/bin/soloist" --version
 ```
 
-Do not assume another board exposes the same audio sink. The current local-player trial targets PulseAudio; adapt and validate it before using a different audio stack.
-
-## Install Spotify Soloist
-
-Download the correct architecture directly from [Spotify](https://developer.spotify.com/documentation/soloist/reference/downloads-and-updates) and follow the [official setup](https://developer.spotify.com/documentation/soloist). The binary is not bundled with UnicornTunes.
-
-Keep its executable, persistent device/account state and cache paths documented in your private installation record. From the extracted directory:
+Create `~/.config/soloist/service.env` as a private file:
 
 ```sh
-./soloist --version
-./soloist --help
+if [ ! -e "$HOME/.config/soloist/service.env" ]; then
+  install -m 600 /dev/null "$HOME/.config/soloist/service.env"
+fi
+nano "$HOME/.config/soloist/service.env"
 ```
 
-The reference deployment uses a systemd user service. Its exact installed unit is still to be collected and sanitized before this guide can provide a validated reusable Soloist service template. Do not guess its state paths or overwrite a working service during a rebuild rehearsal.
+Add the following line, replacing the placeholder with your Soloist key. For an existing install, edit the existing file instead of recreating it.
 
-Configure a recognizable Spotify Connect device name and retain the paired state. The Soloist API key is separate from the Web API Client ID/OAuth authorization stored by the Docker app. Pair the player with the same Spotify account authorized in UnicornTunes.
+```ini
+SOLOIST_API_KEY=YOUR_SOLOIST_API_KEY
+```
 
-Spotify's startup interface can put the API key in service/process arguments. Do not share unredacted unit contents, ExecStart output, process command lines or logs. Keep credentials out of Git. Builds require periodic vendor updates; record and check the installed version when rebuilding.
+Create `~/.config/systemd/user/soloist.service` with a device name unique to this board. Use this template on a fresh install. Keep an existing working unit and its private state paths during upgrades.
+
+```ini
+[Unit]
+Description=Spotify Soloist
+After=pipewire.service pipewire-pulse.service pulseaudio.service
+
+[Service]
+Type=simple
+UMask=0077
+EnvironmentFile=%h/.config/soloist/service.env
+ExecStart=%h/.local/bin/soloist --device-name "UnicornPlayer - Kitchen" --api-key ${SOLOIST_API_KEY} --data-dir %h/.local/share/soloist --cache-dir %h/.cache/soloist --cache-size 256
+Restart=on-failure
+RestartSec=5
+RestartPreventExitStatus=10
+
+[Install]
+WantedBy=default.target
+```
+
+```sh
+systemctl --user daemon-reload
+systemctl --user enable --now soloist.service
+systemctl --user is-active soloist.service
+```
+
+Soloist’s local WebSocket interface can stay disabled for UnicornTunes. Keep the environment file and process arguments private. The key is passed to the executable, so redact it if sharing service diagnostics. [Soloist command-line reference](https://developer.spotify.com/documentation/soloist/reference/command-line)
+
+## 3. Pair and test Spotify playback
+
+1. Open Spotify on a phone or computer on the same LAN, signed in to the account authorized in UnicornTunes.
+2. Play a catalog track, open Spotify’s device picker, and select the new player by name. Listen for audio on the board’s stereo.
+3. Open **Host Desk → Playback → Refresh players** and select the new player. Click **Start session** when ready. If another session is running, **Move session here** transfers it and keeps the shared queue.
+4. On the Guest Page, request one Spotify track and check that it plays on the selected board. Reboot the player once and confirm Soloist starts without an SSH login. Manual session start is available with Spotify Connect alone.
+
+If the player is missing, check the Spotify picker first and inspect the user service’s journal privately. A log saying **waiting for login** means pairing is still needed. If it pairs and appears in Spotify but the app still can’t see it, verify the account in **Setup & troubleshooting → Connected Spotify account** and refresh the player list. [Spotify Soloist authentication](https://developer.spotify.com/documentation/soloist/concepts/authentication)
+
+## 4. Add the managed connection
+
+For power-on start, managed shutdown, output controls, or local-file requests, install the [MPD service below](#install-optional-mpd-and-the-playback-helper) and follow [the Docker-to-player SSH setup](LOCAL_FILES.md). You can leave the music directory empty if you only want the managed controls.
+
+In Playback, select the board before opening **Player settings → Local-file player connection**. Enter its stable address, the audio username, and the SSH port. Enable the connection, click **Link selected player** for the first save, then click **Test connection**. Later edits to a saved connection autosave. Use **Scan library changes** only if you added local files.
+
+Confirm **Player settings → Power-on behavior → Start session on power-on**, and pick a default background playlist for that player if you want music to start with no requests. See [power-on validation](#start-a-session-on-power-on) and [graceful shutdown setup](#enable-graceful-shutdown).
+
+## Add another board or recover a cloned player
+
+Use a clean OS image for a different board family, such as Raspberry Pi after Pine64. For a same-board clone, check the following on the **copy** before putting both on the LAN:
+
+- Give the copy its own hostname and IP. A cloned static Wi-Fi profile may still match the original USB adapter’s MAC-derived interface name. Check `ip -br link` and update the profile for the actual adapter before disconnecting Ethernet.
+- Give it unique SSH **host keys**. Verify and pin the new public host key from the Docker host. Preserve the original player's pin. The container's dedicated login key can be authorized on each board through the restricted helper.
+- Give Soloist a fresh device identity. A different display name alone can leave a cloned ID intact. If one player replaces another in Refresh players, stop Soloist on the copy, move its data directory to a private backup, and start it with a fresh directory. Use the actual configured `--data-dir`. For the template above, run as the audio user:
+
+  ```sh
+  systemctl --user stop soloist.service
+  backup=$(mktemp -d "$HOME/.soloist-clone-backup.XXXXXX")
+  chmod 700 "$backup"
+  mv "$HOME/.local/share/soloist" "$backup/"
+  systemctl --user start soloist.service
+  ```
+
+  Pair the copy again in Spotify. A fresh data directory is Spotify’s documented way to reset the identity. Keep the backup private. [Soloist data storage](https://developer.spotify.com/documentation/soloist/concepts/overview#data-and-cache-storage)
+
+Bring both players online and refresh Host Desk. Both should have separate entries. Select each in turn and verify its SSH address and connection before moving playback. The app stores settings by Spotify device ID, so after repairing a clone collision, restore the original player’s address if it was overwritten while both names shared one ID.
 
 ## Update Spotify Soloist
 
 Spotify says Soloist builds expire after 90 days. Check the installed executable with `./soloist --version` from its directory and record the version and build timestamp for each board. Plan the next update from the build timestamp so a newly downloaded older build does not reset the maintenance clock. [Spotify Soloist overview](https://developer.spotify.com/documentation/soloist)
 
-1. Download a newer Linux ARM64 archive for Garage from Spotify. Extract it separately and compare the new executable’s version and build timestamp with the installed one. [Official downloads](https://developer.spotify.com/documentation/soloist/reference/downloads-and-updates)
-2. Schedule a brief playback interruption. Keep a private backup of the current executable, service configuration and stored pairing state. Preserve the audio user, the existing service options and the advertised name **UnicornPlayer - Garage**.
+1. Download a newer archive for the player’s architecture from Spotify. Extract it separately and compare the new executable’s version and build timestamp with the installed one. [Official downloads](https://developer.spotify.com/documentation/soloist/reference/downloads-and-updates)
+2. Schedule a brief playback interruption. Keep a private backup of the current executable, service configuration and stored pairing state. Preserve the audio user, the existing service options and the advertised device name.
 3. Replace the executable at the existing service path and restart `soloist.service` in the audio user’s systemd session. Check `systemctl --user is-active soloist.service` and record the new build information.
-4. Refresh players in the Host desk and verify that **UnicornPlayer - Garage** appears and plays audibly. If the update fails, restore the previous executable if its build is still valid. Otherwise use a newer supported build and check the existing service and pairing state.
+4. Refresh players in the Host desk and verify that the player appears and plays audibly. If the update fails, restore the previous executable if its build is still valid. Otherwise use a newer supported build and check the existing service and pairing state.
 
 ## Scheduled Soloist maintenance
 
-Install restricted agent 8 on the linked Pine64 as the audio user. From the published v0.8.3 checkout, run `bash deploy/update-local-agent.sh` and `bash deploy/enable-soloist-maintenance.sh`. The user timer checks weekly and stages a newer official ARM64 build within 30 days of expiry. Ensure the audio user’s services run independently of SSH login. To check staging immediately, run `systemctl --user start unicorntunes-soloist-stage.service`.
+On a linked ARM64 Linux player, download the source for your deployed UnicornTunes release. As the audio user, run `bash deploy/update-local-agent.sh` and `bash deploy/enable-soloist-maintenance.sh`. The user timer checks weekly and stages a newer official ARM64 build within 30 days of expiry. Ensure the audio user’s services run independently of SSH login. To check staging immediately, run `systemctl --user start unicorntunes-soloist-stage.service`.
 
 In **Host desk → Setup & troubleshooting → Soloist updates**, select **Read update status** to see the build date, expiry and staged build. Enable scheduled application and choose the maintenance hour in the configured UnicornTunes timezone. The Docker worker checks within that hour while it is running. It applies only when handoff is stopped, requests are resolved, Spotify is idle and MPD reports stopped. A busy or unverifiable player defers the update. The host can also check, stage or apply manually.
 
@@ -58,38 +147,23 @@ When a session starts automatically or manually, UnicornTunes reads the linked p
 
 The updater preserves the service and paired data, backs up the executable and verifies the restarted user service. The Host desk reports whether Spotify discovery was observed. Confirm audible playback after applying a build.
 
-## Validate Spotify playback
-
-1. Start the Soloist user service.
-2. Open Spotify on a phone or computer with the intended account.
-3. Select your Soloist device and play a normal catalog song. Verify audio through the stereo.
-4. In UnicornTunes's host desk, refresh devices, choose that player and start the session.
-5. Test one guest request and observe handoff.
-6. Reboot and repeat the audio/session checks without first opening an SSH login.
-
-A phone or Mac is not an ongoing playback dependency. Spotify authorization setup for HTTP deployments may use a temporary browser/SSH callback tunnel; see [DEPLOY.md](DEPLOY.md).
-
-For volume controls, distortion checks, persistence limits and safe maintenance, see [the README](README.md#volume-adjustment-and-distortion).
-
 ## Service diagnostics
 
 Use your own unit name in place of PLAYER_UNIT:
 
 ```sh
 systemctl --user list-units --all '*soloist*'
-systemctl --user show PLAYER_UNIT -p StandardOutput -p StandardError -p WorkingDirectory
-./soloist ctl status
+systemctl --user show PLAYER_UNIT -p ActiveState -p SubState -p NRestarts
+journalctl --user -u PLAYER_UNIT -n 30 --no-pager
 ```
 
 `ws: not available` means the optional WebSocket interface is disabled. UnicornTunes's current Spotify control path uses the Web API and does not require that socket. Do not expose Soloist's unauthenticated control socket to browsers or the LAN.
 
 Inspect journal messages locally, then review/redact before sharing. Empty filtered logs do not establish successful authentication or absence of a problem. Restarting the player interrupts its audio; use deliberate restarts for diagnosis rather than a blind recovery loop.
 
-## Optional local-file player: trial procedure
+## Install optional MPD and the playback helper
 
-**Status: MPD installation, indexing and audible playback have been tested on the trial device. Reboot behavior and audible coordinated Spotify/local playback remain unverified; mixed-source coordination is implemented and covered by automated tests.**
-
-Follow the [local playback guide](LOCAL_FILES.md) for host desk connection settings, the restricted SSH key and mixed playback testing.
+MPD and the restricted SSH helper provide the managed connection used by local playback, power-on start, and shutdown. Install them on each board where you want those features.
 
 For a small library, designate a folder under the service user's home:
 
@@ -110,7 +184,7 @@ On a new Debian-family installation without an existing MPD setup:
 
 ```sh
 sudo apt-get update
-sudo apt-get install --no-install-recommends mpd mpc
+sudo apt-get install --no-install-recommends mpd mpc python3
 sudo systemctl disable --now mpd.service mpd.socket
 mpd --version
 ```
@@ -127,7 +201,7 @@ Prepared helper: [setup-local-player.sh](deploy/setup-local-player.sh). Run it a
 
 After setup, pause Soloist before playing one local file. Stop MPD before resuming Spotify. Verify both routes audibly and after reboot, with no overlap or unexpected autoplay.
 
-Only after this validation should the Docker-to-player connection, combined search and mixed-source queue switching be added. Remote control must have an authenticated access design; the helper does not expose an unauthenticated LAN port.
+Finish the [restricted SSH connection setup](LOCAL_FILES.md), including the separate host-key pin for this board.
 
 ## Local-file and playlist limitations
 
@@ -152,19 +226,21 @@ Install `ffmpeg` on the playback device and use the v0.7.0 restricted-agent upda
 
 ## Start a session on power-on
 
-On a linked player with a compatible restricted helper, enable **Player settings → Start session on power-on**. Select a background playlist so the room can start with an empty guest queue. Power on the device and speakers together and confirm **Running** and audible music in Host Desk. The app checks for a fresh boot and waits for the matching player. It leaves an existing session on another player in control and respects a host Pause or Stop during that boot. See the [agent requirement](upgrade-notes.md#upgrade-notes-for-v084).
+Select the linked player in Playback. In **Player settings → Power-on behavior**, enable **Start session on power-on** and click **Check playback helper**. Set the player’s default background playlist. With the room idle, power on the player and speakers, then confirm **Running** and audible music without an SSH login or Spotify app open. Repeat for each player separately. Then power on a standby player during playback and confirm the active session stays put.
+
+If Host Desk reports that MPD is active outside the session, check it on the selected board as the audio user with `mpc --host 127.0.0.1 --port 6601 status`. If the track is a leftover paused local request, stop it with `mpc --host 127.0.0.1 --port 6601 stop` and retry **Start session**. Review the status under **Power-on behavior** before retrying a cold boot.
 
 ## Enable graceful shutdown
 
-On the linked Pine64, use the published v0.8.5 release files. Run `bash deploy/update-local-agent.sh` as the existing UnicornTunes audio user to update the playback helper. Then run the following as an administrator, substituting the actual audio user if it differs:
+Use the source for your deployed UnicornTunes release on the linked Linux player. Run `bash deploy/update-local-agent.sh` as the existing UnicornTunes audio user to update the playback helper. Then run the following as an administrator, substituting the actual audio user if it differs:
 
 ```sh
 sudo bash deploy/enable-player-shutdown.sh foxtunes
 ```
 
-The helper can schedule one fixed systemd power-off command. The configuration grants the audio user permission for that exact command. Existing forced-command SSH restrictions still apply. The shutdown is scheduled five seconds after acceptance so the Docker server can receive the acknowledgement before the Pine64 goes offline.
+The helper can schedule one fixed systemd power-off command. The configuration grants the audio user permission for that exact command. Existing forced-command SSH restrictions still apply. The shutdown is scheduled five seconds after acceptance so the Docker server can receive the acknowledgement before the board goes offline.
 
-In **Host Desk → Playback**, select the linked session player and use **End Session**. Confirm the player name and queue reset. Wait for the board to power down before cutting power at the amp. If shutdown was not acknowledged, UnicornTunes keeps the queue and shows the result in the Host Desk.
+In **Host Desk → Playback**, select the linked session player and use **End Session**. Confirm the player name and queue reset. Wait for the board to power down before cutting power at the amp. End Session stops local playback and verifies it before sending the managed shutdown command. If shutdown is unconfirmed, UnicornTunes keeps the queue and shows the result in Host Desk. To power off an idle linked player while another plays, use **Shut down selected player** beside **Move session here**. The active session continues.
 
 ## Inspect and calibrate audio levels
 

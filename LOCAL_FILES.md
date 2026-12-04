@@ -8,23 +8,26 @@ First follow [the playback-device setup guide](SOLOIST_DEVICE_SETUP.md) to insta
 
 ## 1. Create a dedicated key on the Docker server
 
-From the directory containing your Compose file:
+From the directory containing your Compose file, create the key once and reuse its public half for each managed player. `foxtunes` is the service name in the shipped Compose file. If your Compose file uses a different service name, substitute it below.
 
 ```sh
-docker compose exec foxtunes ssh-keygen -t ed25519 -N '' -f /data/local-player.key
-docker compose exec foxtunes cat /data/local-player.key.pub
+docker compose exec -T foxtunes sh -ec '
+  key=/data/local-player.key
+  if [ ! -e "$key" ]; then
+    ssh-keygen -q -t ed25519 -N "" -f "$key"
+  fi
+  ssh-keygen -y -f "$key"
+'
 ```
 
-Do not overwrite an existing key. Copy only the displayed **public** key to a file named `unicorntunes-local.pub` on the playback device. The private key stays in the Docker data volume.
+Copy the resulting **public** key line to a file named `unicorntunes-local.pub` on the player. Keep the private key in Docker’s data volume.
 
 ## 2. Authorize the key on the playback device
 
-Run as the same audio user that runs Soloist and MPD:
+Download and extract the source archive for your deployed version from [the repository tags](https://github.com/natsteff/unicorntunes/tags). From the extracted source directory, run as the audio user that runs Soloist and MPD. Replace the input path with the location of your copied public key.
 
 ```sh
-curl -fL https://github.com/natsteff/unicorntunes/archive/refs/heads/main.tar.gz -o /tmp/unicorntunes-source.tar.gz
-tar -xzf /tmp/unicorntunes-source.tar.gz -C /tmp
-python3 /tmp/unicorntunes-main/deploy/authorize-local-player.py < unicorntunes-local.pub
+python3 deploy/authorize-local-player.py < "$HOME/unicorntunes-local.pub"
 ```
 
 This installs a small agent under `$HOME/.local/lib/unicorntunes/`. Its SSH key can only invoke the agent; SSH shell, port forwarding and PTY are disabled. The agent accepts library/status/scan and bounded player commands, connecting only to local MPD. Do not open MPD's port to the LAN.
@@ -37,30 +40,38 @@ On the playback device, display its host fingerprint:
 ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
 ```
 
-On the Docker server, replace `PLAYER_ADDRESS` with the playback device's IP or resolvable hostname:
+On the Docker server, set the address exactly as you will enter it in Host Desk. This example uses a private address and standard SSH port. Set a different port here if needed.
 
 ```sh
-docker compose exec foxtunes sh -c 'ssh-keyscan -t ed25519 PLAYER_ADDRESS > /data/local-player.candidate'
-docker compose exec foxtunes ssh-keygen -lf /data/local-player.candidate
+player_address=192.168.1.50
+player_ssh_port=22
+docker compose exec -T foxtunes sh -ec '
+  ssh-keyscan -T 5 -p "$2" -t ed25519 "$1" > /data/local-player.candidate
+  ssh-keygen -lf /data/local-player.candidate
+' sh "$player_address" "$player_ssh_port"
 ```
 
-Compare the fingerprints. Only if they match and this is the first player:
+Compare the fingerprint with the one read directly from the player. Once they match, add the verified entry while preserving pins for the other players.
 
 ```sh
-docker compose exec foxtunes mv /data/local-player.candidate /data/local-player.known_hosts
+docker compose exec -T foxtunes sh -ec '
+  file=/data/local-player.known_hosts
+  if [ "$2" = 22 ]; then target=$1; else target="[$1]:$2"; fi
+  test -s /data/local-player.candidate
+  touch "$file"
+  if ssh-keygen -F "$target" -f "$file" >/dev/null; then
+    ssh-keygen -R "$target" -f "$file"
+  fi
+  cat /data/local-player.candidate >> "$file"
+  rm /data/local-player.candidate
+' sh "$player_address" "$player_ssh_port"
 ```
 
-When adding a second player, keep the first player’s entry. After verifying the second fingerprint, append its candidate instead of replacing the file. If replacing a key for an existing address, remove only the entry for that address before appending the verified key.
-
-```sh
-docker compose exec foxtunes sh -c 'cat /data/local-player.candidate >> /data/local-player.known_hosts && rm /data/local-player.candidate'
-```
-
-For a nonstandard SSH port add `-p PORT` to `ssh-keyscan`. A changed address may require pinning its host key under the new address again; verify the fingerprint each time.
+If you change a player’s address or regenerate its SSH host keys, repeat the fingerprint check and update its pin. A Mac’s saved SSH keys and the Docker container’s pins are separate.
 
 ## 4. Test from the host desk
 
-Open `/host`, sign in, and expand **Local music player**. Enter the playback device's address, audio username and SSH port. Select the matching Spotify playback device, enable the connection, and save. Press **Test connection**, then **Scan library changes**. Successful results show MPD's state and an indexed track count.
+Open **Host Desk → Playback**, refresh players, and select the intended Spotify Connect player. Open **Player settings → Local-file player connection** and enter that board’s address, audio username, and SSH port. Enable the connection and click **Link selected player** for the first save. Wait for **Saved**, then click **Test connection**. Subsequent edits autosave. If you uploaded music, click **Scan library changes** and check the indexed track count.
 
 Repeat for each managed player by choosing it in **Playback** before editing its connection. Connections and local library indexes are saved per player. Powering on either linked player can start the shared session when the room is idle. A second player that powers on during playback leaves the session in place. Use **Move session** in Playback to switch deliberately. Finish or remove outstanding local requests before moving.
 
