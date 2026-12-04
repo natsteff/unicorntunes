@@ -61,6 +61,10 @@ Waiting requests take priority over background music. Once the last request ends
 
 ### Host Desk
 
+<p align="center">
+  <a href="docs/images/readme/host-playback.png"><img src="docs/images/readme/host-playback.png" alt="Host Desk Playback with a running demo session, player selection, and common playback controls" width="900"></a>
+</p>
+
 | Tab | What you can do |
 | --- | --- |
 | **Playback** | Select or move the session, accept guest requests, see playback status, change the current gathering’s settings, and use **Next track**, **Stop handoff**, **Pause playback**, or **End Session**. |
@@ -70,7 +74,7 @@ Waiting requests take priority over background music. Once the last request ends
 | **UnicornTunes settings** | Customize app-wide guest wording, room stats settings, and playlist visibility. |
 | **Setup & troubleshooting** | Connect Spotify, check the player, download diagnostics, generate a QR flyer, or set up an End Session shortcut. |
 
-**Stop handoff** leaves current music playing. **Pause playback** also pauses the audio. **Resume playback** resumes audio. Use **Start session** to enable automatic request handoff again. **End Session** stops handoff, clears remaining requests, and resets the gathering. It works while a session is running or stopped. On standard Spotify Connect players it stops playback and leaves the device powered on. Supported linked players shut down gracefully. See [graceful shutdown setup](SOLOIST_DEVICE_SETUP.md#enable-graceful-shutdown) and [Apple Shortcuts and NFC](SOLOIST_DEVICE_SETUP.md#end-session-from-apple-shortcuts). Supported linked players can also [start a session after power-on](SOLOIST_DEVICE_SETUP.md#start-a-session-on-power-on).
+**Stop handoff** leaves current music playing. **Pause playback** also pauses the audio. **Resume playback** resumes audio. Use **Start session** to enable automatic request handoff again. **End Session** stops handoff, clears remaining requests, and resets the gathering. It works while a session is running or stopped. On standard Spotify Connect players it stops playback and leaves the device powered on. For a linked player that supports graceful shutdown, leave **Shut down player after ending session** checked to shut it down, or uncheck it to leave the player on. See [graceful shutdown setup](SOLOIST_DEVICE_SETUP.md#enable-graceful-shutdown) and [Apple Shortcuts and NFC](SOLOIST_DEVICE_SETUP.md#end-session-from-apple-shortcuts). Supported linked players can also [start a session after power-on](SOLOIST_DEVICE_SETUP.md#start-a-session-on-power-on).
 
 **Player Alias Name** shows the name reported by Spotify Connect until you save a custom name. The alias appears in UnicornTunes, including the default guest welcome. Save a blank field to return to the reported name.
 
@@ -87,7 +91,7 @@ Power-on auto-start and **Start session** work without a profile selection. Use 
 - **QR Code** on Host Desk offers **Guest Page** and **Host Desk**. The Host Desk link still requires host sign-in. The Guest Page button opens the guest QR directly.
 - **Setup & troubleshooting → Generate QR Code Flyer** downloads a color or black-and-white PDF with the guest URL and joining instructions. Print at actual size and trim to **5 inches wide by 8.5 inches tall**.
 - Add the Guest Page or Host Desk to your phone's Home Screen. While signed in as host, use the UnicornTunes logo to switch between pages. The Home Screen app checks for updated frontend files when you bring it back to the foreground.
-- Open `/display` for a shared tablet with larger controls and a guest QR. Use `/legacy` for the lightweight interface on older devices. Both offer **Next guest** and reset the visitor after two idle minutes while retaining submitted requests and votes. Legacy iPad compatibility still needs on-device verification.
+- Open `/display` directly for the **Guest kiosk** with larger controls and a guest QR. Use `/legacy` for **Guest kiosk for older iPads**. Find both URLs under **Setup & troubleshooting → Guest kiosk**. Both offer **Next guest** and reset the visitor after two idle minutes while retaining submitted requests and votes. Legacy iPad compatibility still needs on-device verification.
 
 ### Guest features
 
