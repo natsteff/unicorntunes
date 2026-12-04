@@ -16,9 +16,9 @@ The **Docker web host** serves an app-like Guest Page that opens in a phone brow
   <img src="docs/architecture.svg" alt="Browsers connect to the Docker web app; Spotify streams to Soloist and restricted SSH controls MPD on the separate playback device, which outputs to the speakers." width="440">
 </p>
 
-## Guest Page screenshots
+## Screenshots
 
-Select any screenshot to view it at full size. The examples use demo tracks and guest names.
+Select any screenshot to view it at full size. The examples use demo tracks, names, and settings.
 
 <table>
   <tr>
@@ -37,6 +37,12 @@ Select any screenshot to view it at full size. The examples use demo tracks and 
     <td align="center" colspan="2" valign="top"><strong>Guest Page on desktop</strong><br><a href="docs/images/readme/guest-desktop.png"><img src="docs/images/readme/guest-desktop.png" alt="Desktop Guest Page with Now Playing and the request queue" width="740"></a></td>
   </tr>
 </table>
+
+### Host Desk Playback
+
+<p align="center">
+  <a href="docs/images/readme/host-playback.png"><img src="docs/images/readme/host-playback.png" alt="Host Desk Playback with a running demo session, player selection, and common playback controls" width="900"></a>
+</p>
 
 ## Install
 
@@ -60,10 +66,6 @@ Follow the [Docker installation guide](DEPLOY.md) to configure the address, star
 Waiting requests take priority over background music. Once the last request ends, UnicornTunes can return to the configured background selection. Background playlist shuffle is configurable per player.
 
 ### Host Desk
-
-<p align="center">
-  <a href="docs/images/readme/host-playback.png"><img src="docs/images/readme/host-playback.png" alt="Host Desk Playback with a running demo session, player selection, and common playback controls" width="900"></a>
-</p>
 
 | Tab | What you can do |
 | --- | --- |
