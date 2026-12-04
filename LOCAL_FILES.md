@@ -142,9 +142,9 @@ The agent reports version 6. Update Docker afterward. SSH reauthorization and So
 
 ### Scan and enable
 
-1. Open `/host` → **Local music player** → **Match local loudness to Spotify** and click **Scan library changes**.
+1. Open **Host Desk → Player settings**, select the player, then expand **Local library scan & loudness matching** under **Volume controls**. Click **Scan library changes**.
 2. This indexes additions/removals and starts incremental analysis. Unchanged size/mtime matches are skipped; changed or new files are analyzed, and removed entries are pruned. Identical content moved to a new filename can reuse its measured result. Repeated scans while busy queue the latest library snapshot. Progress continues after closing the browser.
-3. Review progress and errors, then enable **Auto-adjust original-file volume from cached analysis** and **Save automatic levels**. At least one valid measurement is required. Files still awaiting analysis cannot be requested in this mode; valid cached files remain available.
+3. Review progress and errors, then enable **Auto-adjust original-file volume from cached analysis**. The setting saves automatically. At least one valid measurement is required. Files still awaiting analysis cannot be requested in this mode; valid cached files remain available.
 4. Compare representative local and Spotify tracks at a fixed amplifier/sink setting. Start with the −14 LUFS target and adjust the calibration reference as needed. Changing the target/reference uses the existing measurements immediately; it does not require another analysis scan.
 
 After adding, changing or removing files, use **Scan library changes** again. This is an ongoing incremental scan, not a scan limited to initial setup. **Stop analysis** takes effect after the current FFmpeg step; a later scan resumes with valid cache entries skipped. Finish local playback before switching modes. Analysis and mode selection do not start music.
@@ -171,9 +171,17 @@ The reason for the intermittent device disappearance remains unconfirmed until d
 The host's Pause button becomes Resume when playback is confirmed paused. Resuming audio does not enable automatic request handoff. Local MPD resume requires agent 7, which uses MPD's pause-off command without replacing the queue or restarting the file; existing agent 6 remains compatible with ordinary playback and analysis. Follow the [v0.8.0 upgrade instructions](upgrade-notes.md#upgrade-notes-for-v080) for the versioned helper. Spotify-only use needs no playback-device agent update.
 
 
-### Player output volume
+### Check the three volume controls
 
-In **Host desk → Player settings → Volume controls**, choose **Refresh volume levels** to read the selected player’s PulseAudio output. Output volume requires the updated Docker application and restricted agent 8 with `pactl` available for the audio user. It targets the reported default output, affects streams routed there, and leaves the output mute state alone. Spotify and local-file levels have their own controls in the same section. Use the stereo’s knob or remote for its hardware level.
+Select the player in **Host Desk → Player settings**, then click **Refresh volume levels** under **Volume controls**. Check the reported levels again after applying a change.
+
+| Control | What it affects | What to verify |
+| --- | --- | --- |
+| Spotify volume | Spotify Connect on the selected player | Apply the desired level and check Spotify’s readback. For a linked player, UnicornTunes reapplies the last level saved here after it reconnects following a reboot. |
+| Local-file volume | MPD on the selected player | In fixed mode, the saved number is the MPD level used for local tracks. In automatic mode it is the saved calibration reference, and the current MPD level can differ by track. |
+| Player output volume | All audio routed through the default PulseAudio output | Check the output name, reported level and mute status. PulseAudio controls persistence. Output control requires playback helper version 8 or later and `pactl` available for the audio user. |
+
+For a listening check, keep the amplifier and Player output steady. Compare a Spotify track with a representative local track in fixed mode, then repeat with automatic matching enabled and valid cached measurements. Try a quiet local track and one flagged as peak-limited. Change the reference to balance the sources, then check both transitions in the request queue. Repeat on each player at a comfortable listening level. After reboot, refresh and check each of the three levels again.
 
 ## Manage and sync the Parent library
 
@@ -198,7 +206,7 @@ Add the printed public key to the audio user’s `~/.ssh/authorized_keys` on eac
 restrict,command="/usr/bin/python3 /home/foxtunes/.local/lib/unicorntunes/library/library_agent.py" ssh-ed25519 PUBLIC_KEY unicorntunes-library
 ```
 
-Keep the playback key and the verified host-key pins in place. With playback stopped, open **Host Desk → Player settings**, select each managed player, and choose **Verify library helper** before assigning Parent or Child. For a newly connected Solitary player, first use **Test connection** under **Local-file player connection** to confirm the playback helper. Existing assignments remain saved while you verify them. Then select the Parent and click **Preview sync** in **Local Music Manager**.
+Keep the playback key and the verified host-key pins in place. Open **Host Desk → Player settings**, select each managed player, and choose **Verify library helper** before assigning Parent or Child. Verification can run during playback after confirmation. Pause playback before retrying if the checksum reads cause stuttering or slow the player. For a newly connected Solitary player, first use **Test connection** under **Local-file player connection** to confirm the playback helper. Existing assignments remain saved while you verify them. Then select the Parent and click **Preview sync** in **Local Music Manager**.
 
 
 Open **Manage Parent files** in the preview to remove an individual file from the Parent. Uploads accept one audio file up to 256 MiB at a time. If you use a reverse proxy, its request body limit must allow uploads of the intended size. Files with an existing name require explicit removal before uploading a replacement.

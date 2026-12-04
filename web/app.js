@@ -409,13 +409,33 @@ function localSettingsFor(device,current=state){
 function renderLocalPlayer(){
     const device=localSettingsDevice();
     const saved=localSettingsFor(device);
-    const c=saved||{enabled:true,host:'',user:'foxtunes',port:22,volume:50,count:0};
+    const config=saved||{enabled:true,host:'',user:'foxtunes',port:22,volume:50,count:0};
+    showLocalVolumeMode(config);
+    loudnessEditor.sync();
     const key=device+'|'+Boolean(saved);
     if(localLoaded===key)return;
     clearTimeout(loudnessTimer);
     $('loudness-status').textContent='';
+    $('local-volume-status').textContent='';
+    delete $('local-volume').dataset.dirty;
     $('loudness-errors').replaceChildren();
-    $('local-enabled').checked=c.enabled;for(const key of ['host','user','port','volume'])$('local-'+key).value=(key==='volume'&&c.normalization_enabled?c.normalized_volume:c[key])??'';$('loudness-enabled').checked=!!c.normalization_enabled;$('loudness-target').value=String(c.loudness_target??-14);$('loudness-output').value=c.normalized_volume??100;$('local-status').textContent=c.count+' tracks indexed';localLoaded=key;}
+    $('local-enabled').checked=config.enabled;
+    for(const field of ['host','user','port'])$('local-'+field).value=config[field]??'';
+    $('local-volume').value=config.normalization_enabled?config.normalized_volume??100:config.volume??50;
+    const draft=loudnessEditor.draft();
+    $('loudness-enabled').checked=draft?.enabled??!!config.normalization_enabled;
+    $('loudness-target').value=String(draft?.target??config.loudness_target??-14);
+    $('loudness-output').value=draft?.volume??config.normalized_volume??100;
+    $('local-status').textContent=config.count+' tracks indexed';
+    localLoaded=key;
+}
+function showLocalVolumeMode(config){
+    const automatic=Boolean(config.normalization_enabled);
+    $('local-volume-label').textContent=automatic?'Local reference level (0–100)':'Fixed local level (0–100)';
+    $('local-volume-help').textContent=automatic?
+        'Adjusts this player’s calibration for automatic matching. MPD calculates a separate level for each track.':
+        'Sets the MPD level used for local tracks.';
+}
 const localFields=['enabled','host','user','port'].map(key=>$('local-'+key));
 function localConnection(){
     const config=localSettingsFor(localSettingsDevice())||{volume:50};
@@ -430,15 +450,42 @@ const localConfigAutosave=bindSettingsAutosave($('local-config'),{
 });
 for(const action of ['test','scan'])$('local-'+action).onclick=async()=>{const device=localSettingsDevice();const b=$('local-'+action);b.disabled=true;$('local-status').textContent=action==='scan'?'Scanning…':'Connecting…';try{const result=await api('/api/host/local-'+action,{device});if(device!==localSettingsDevice())return;$('local-status').textContent=action==='scan'?result.count+' tracks indexed'+(result.loudness_error?' · analysis: '+result.loudness_error:result.loudness?.queued?' · incremental analysis queued':' · incremental analysis started'):'Connected · MPD '+result.state+' · local volume '+result.volume+(result.agent_version>=6?'':' · update the Unicorn Player agent for cached-volume analysis');if(action==='scan')await refreshLoudness();else await refresh();}catch(error){$('local-status').textContent=error.message;}finally{b.disabled=false;}};
 
-$('local-volume-apply').onclick=async()=>{if(!$('local-volume').reportValidity())return;const device=localSettingsDevice();if(!device)return;const b=$('local-volume-apply');b.disabled=true;try{const result=await api('/api/host/local-volume',{volume:Number($('local-volume').value),device});if(device!==localSettingsDevice())return;if(localSettingsFor(device)?.normalization_enabled)$('loudness-output').value=result.volume;$('local-status').textContent=(result.applied_volume!==undefined?'Local reference '+result.volume+' · MPD applied '+result.applied_volume:'Local volume saved: '+result.volume)+(result.live?' · applied to current local track.':' · applies to the next local track.');}catch(error){$('local-status').textContent=error.message;}finally{b.disabled=false;}};
+$('local-volume').oninput=()=>{$('local-volume').dataset.dirty='true';};
+$('local-volume-apply').onclick=async()=>{
+    const field=$('local-volume'), button=$('local-volume-apply'), device=localSettingsDevice();
+    if(!device||!field.reportValidity())return;
+    const status=$('local-volume-status');
+    button.disabled=true;
+    try{
+        const volume=field.valueAsNumber;
+        const result=await api('/api/host/local-volume',{volume,device});
+        if(device!==localSettingsDevice())return;
+        if(field.valueAsNumber===volume)delete field.dataset.dirty;
+        const automatic=localSettingsFor(device)?.normalization_enabled;
+        if(automatic&&!loudnessEditor.draft())$('loudness-output').value=result.volume;
+        status.textContent=(automatic?'Saved reference: ':'Saved fixed level: ')+result.volume+
+            (result.live?' · Current MPD level: '+(result.applied_volume??result.volume):' · Applies to the next local track.');
+        await refresh();
+    }catch(error){if(device===localSettingsDevice())status.textContent=error.message;}
+    finally{
+        if(device===localSettingsDevice())button.disabled=!localSettingsFor(device)?.enabled;
+    }
+};
 
 async function refreshLoudness(){clearTimeout(loudnessTimer);const device=localSettingsDevice();if(!device)return;try{const s=await api('/api/host/loudness-status',{device});if(device!==localSettingsDevice())return;$('loudness-status').textContent=(s.ffmpeg?'':'Install ffmpeg on the playback device first. ')+(s.ready??0)+' / '+(s.total??0)+' files have valid analysis'+(s.running?' · Processing '+(s.current||'library'):(s.phase?' · '+s.phase:''))+(s.error?' · '+s.error:'')+' · '+(s.cache_bytes??0)+' bytes of cached measurements';$('loudness-errors').replaceChildren();$('loudness-status').textContent+=' · '+(s.analyzed??0)+' analyzed, '+(s.skipped??0)+' skipped, '+(s.reused??0)+' reused, '+(s.removed??0)+' removed';for(const item of (s.limited||[]).slice(0,8))$('loudness-errors').append(el('p',item.name+': '+item.reason+' · estimated '+item.estimated_lufs+' LUFS','muted'));for(const error of (s.errors||[]).slice(0,8))$('loudness-errors').append(el('p',error.name+': '+error.error));if(s.running)loudnessTimer=setTimeout(refreshLoudness,10000);}catch(error){if(device===localSettingsDevice())$('loudness-status').textContent=error.message;}}
 $('loudness-refresh').onclick=refreshLoudness;
-$('loudness-cancel').onclick=async()=>{try{await api('/api/host/loudness-cancel',{device:localSettingsDevice()});$('loudness-status').textContent='Stop requested. The current file-analysis pass will finish first.';}catch(error){$('loudness-status').textContent=error.message;}};
-bindSettingsAutosave($('loudness-config'),{
-    status:$('loudness-save-status'),
-    read:()=>({enabled:$('loudness-enabled').checked,target:Number($('loudness-target').value),
-        volume:$('loudness-output').valueAsNumber,device:localSettingsDevice()}),
+$('loudness-cancel').onclick=async()=>{
+    const device=localSettingsDevice();
+    if(!device)return;
+    try{
+        await api('/api/host/loudness-cancel',{device});
+        if(device===localSettingsDevice())$('loudness-status').textContent='Stop requested. The current file-analysis pass will finish first.';
+    }catch(error){if(device===localSettingsDevice())$('loudness-status').textContent=error.message;}
+};
+const loudnessEditor=bindSettingsAutosave($('loudness-config'),{
+    status:$('loudness-save-status'),scope:localSettingsDevice,
+    read:()=>localSettingsDevice()?({enabled:$('loudness-enabled').checked,target:Number($('loudness-target').value),
+        volume:$('loudness-output').valueAsNumber,device:localSettingsDevice()}):null,
     apply:value=>api('/api/host/loudness-config',value),
     saved:result=>{
         if(result.enabled)$('local-volume').value=result.volume;

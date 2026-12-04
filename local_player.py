@@ -235,15 +235,17 @@ class LocalPlayback:
         return bool(provider and provider.config.get('enabled') and
                     self.meta('playback_helpers_verified', {}).get(device) == self.library_connection_signature(provider))
 
-    def check_library_helper(self, device):
+    def check_library_helper(self, device, *, allow_playback=False):
         provider = self.linked_player(device)
         if not provider or not provider.config.get('enabled'):
             raise f.Failure('Save and enable a managed connection first.')
         job = self.library_verification_jobs.get(device, {})
         if job.get('phase') == 'running':
             return dict(job)
-        if not self.library_idle() or (self.library_preview_job or {}).get('phase') in ('running', 'syncing'):
-            raise f.Failure('Stop playback and wait for library operations to finish before checking the helper.')
+        if self.library_operation_running():
+            raise f.Failure('Wait for the current library operation before checking the helper.')
+        if not self.library_idle() and allow_playback is not True:
+            return {'phase':'confirm_playback'}
         signature = self.library_connection_signature(provider)
         job = {'phase':'running'}
         self.library_verification_jobs[device] = job
@@ -285,6 +287,10 @@ class LocalPlayback:
     def library_writes_running(self):
         return (self.library_preview_job or {}).get('phase') == 'syncing'
 
+    def library_operation_running(self):
+        return ((self.library_preview_job or {}).get('phase') in ('running', 'syncing') or
+                any(job['phase'] == 'running' for job in self.library_verification_jobs.values()))
+
     def library_idle(self):
         return not (self.enabled or self.startup_pending or self.local_active or (self.now or {}).get('playing'))
 
@@ -299,7 +305,7 @@ class LocalPlayback:
             raise f.Failure('Select an available Parent with an enabled managed connection.')
         if not self.library_helper_verified(device):
             raise f.Failure('Verify the Parent’s library helper before managing files.')
-        if not self.library_idle() or (self.library_preview_job or {}).get('phase') in ('running','syncing'):
+        if not self.library_idle() or self.library_operation_running():
             raise f.Failure('Stop playback and wait for the current library operation.')
         job = {'device':device, 'phase':'syncing'}
         self.library_preview_job = job
@@ -350,6 +356,8 @@ class LocalPlayback:
             raise f.Failure('Run a fresh sync preview first.')
         if not self.library_idle():
             raise f.Failure('Stop playback before syncing a library.')
+        if self.library_operation_running():
+            raise f.Failure('Wait for the current library operation before syncing.')
         if not self.library_helper_verified(device):
             raise f.Failure('Verify the Parent’s library helper before syncing.')
         pending = [child for child in job['children'] if child.get('error') or not child['enough_space']]
@@ -439,8 +447,8 @@ class LocalPlayback:
             raise f.Failure('Verify the Parent’s library helper before previewing a sync.')
         if not self.library_idle():
             raise f.Failure('Stop playback before previewing a library sync.')
-        if self.library_preview_job and self.library_preview_job['phase'] in ('running', 'syncing'):
-            raise f.Failure('A library preview is already running.')
+        if self.library_operation_running():
+            raise f.Failure('Wait for the current library operation before previewing sync.')
         children = [(key, self.player_display_name(key), self.linked_player(key), self.library_helper_verified(key))
                     for key, role in roles.items() if role == 'child']
         import secrets
@@ -1115,7 +1123,7 @@ class LocalPlayback:
                 raise f.Failure('Choose a player first.')
             if route.endswith('-status'):
                 return dict(self.library_verification_jobs.get(device, {'phase':'idle'}))
-            return self.check_library_helper(device)
+            return self.check_library_helper(device, allow_playback=body.get('allow_playback'))
         if route == '/api/host/local-library-delete':
             if body.get('confirm') is not True:
                 raise f.Failure('Confirm the Parent file to delete.')
@@ -1247,13 +1255,26 @@ class LocalPlayback:
             self.reason='Soloist recovery requested. Refresh devices and start the session after it returns.'
             self.error='';self.next_poll=0
             return self.local.call('soloist_restart')
-        if route in ('/api/host/local-volume', '/api/host/loudness-status', '/api/host/loudness-start',
+        if route in ('/api/host/local-volume', '/api/host/local-volume-status',
+                     '/api/host/loudness-status', '/api/host/loudness-start',
                      '/api/host/loudness-cancel', '/api/host/loudness-config'):
             device = body.get('device')
             provider = self.linked_player(device) if device else self.local
             if provider is None:
                 raise f.Failure('Save a connection for this player first.')
             config = provider.config
+            if route.endswith('/local-volume-status'):
+                if not device or not config.get('enabled'):
+                    raise f.Failure('Select a player with an enabled local connection.')
+                status = provider.call('status')
+                automatic = bool(config.get('normalization_enabled'))
+                try:
+                    measured = int(status.get('volume'))
+                except (TypeError, ValueError):
+                    measured = -1
+                settings = {'reference':config.get('normalized_volume', 100)} if automatic else {'fixed':config.get('volume', 50)}
+                return dict(settings, mpd_volume=measured if 0 <= measured <= 100 else None,
+                            state=status.get('state'))
             if route.endswith('/local-volume'):
                 return self.apply_local_volume(body.get('volume'), provider)
             if route.endswith('/loudness-status'):

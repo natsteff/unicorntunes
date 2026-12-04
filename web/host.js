@@ -209,8 +209,9 @@ function initializeHostDesk() {
             </div>
             <form id="host-library-upload" class="host-settings-form">
               <label for="host-library-file">Upload an audio file</label>
-              <input id="host-library-file" type="file" accept=".aac,.aiff,.alac,.ape,.flac,.m4a,.mp3,.ogg,.opus,.wav,.wma" required>
+              <input id="host-library-file" type="file" accept=".aac,.aiff,.alac,.ape,.flac,.m4a,.mp3,.ogg,.opus,.wav,.wma" aria-describedby="host-library-upload-help" required>
               <button type="submit" class="secondary">Upload</button>
+              <p id="host-library-upload-help" class="muted" role="status"></p>
             </form>
             <button id="host-library-force" type="button" hidden>Force sync</button>
             <p id="host-library-preview-status" role="status"></p>
@@ -272,18 +273,18 @@ function initializeHostDesk() {
         </div>
         <section id="host-audio-levels" class="host-card" tabindex="-1" aria-labelledby="host-volume-title">
           <h4 id="host-volume-title">Volume controls</h4>
-          <p>Use the amp for everyday listening volume. Adjust Spotify and local-file levels to balance the two sources. Leave Player output at its established level unless both sources need the same adjustment.</p><p class="muted">With automatic loudness enabled, the local level is a calibration reference. <a href="#host-loudness-slot" id="host-loudness-link">Open loudness matching</a>.</p>
+          <p>Use Spotify and local-file levels to balance the sources. Player output affects both sources on this device. Use the amp for everyday listening volume.</p><p class="muted">Refresh to check the reported Spotify, MPD, and output levels. <a href="#host-loudness-slot" id="host-loudness-link">Open loudness matching</a>.</p>
           <p id="host-volume-device"></p>
           <button id="host-refresh-volumes" type="button" class="secondary">Refresh volume levels</button>
           <div class="host-volume-grid">
             <form id="host-spotify-volume-form">
-              <h5>Spotify volume</h5><p class="muted" id="host-spotify-volume-help">Spotify playback on the selected Connect player.</p>
+              <h5>Spotify volume</h5><p class="muted" id="host-spotify-volume-help">Changes Spotify on the selected Connect player.</p>
               <label for="host-spotify-volume">Spotify level (0–100)</label><input id="host-spotify-volume" placeholder="Unavailable" type="number" min="0" max="100" step="1" required>
               <button type="submit" class="secondary">Apply Spotify volume</button><p id="host-spotify-volume-status" role="status"></p>
             </form>
             <div id="host-volume-slot"><h5>Local-file volume</h5><p class="muted">Local files through MPD.</p><p id="host-local-volume-binding" role="status"></p></div>
             <form id="host-output-volume-form">
-              <h5>Player output volume</h5><p class="muted">Changes all audio routed through the player’s default PulseAudio output.</p>
+              <h5>Player output volume</h5><p class="muted">Changes all audio routed through the default PulseAudio output. PulseAudio controls persistence on the player.</p>
               <label for="host-output-volume">Output level (0–100)</label><input id="host-output-volume" placeholder="Not read yet" type="number" min="0" max="100" step="1" required>
               <button type="submit" class="secondary">Apply output volume</button><p id="host-output-volume-status" role="status"></p>
             </form>
@@ -742,7 +743,7 @@ function initializeHostDesk() {
     const libraryRoleSave=libraryRoleForm.querySelector('[type=submit]');
     const libraryVerify=$('host-library-verify');
     const libraryRoleStatus=$('host-library-role-status');
-    let roleDevice='', roleSaving=false, roleDirty=false;
+    let roleDevice='', roleSaving=false, roleDirty=false, uploadBusy=false;
     function renderLibraryRole(current){
         const device=selectedDevice();
         if(roleDevice!==device){
@@ -773,11 +774,17 @@ function initializeHostDesk() {
         libraryVerify.disabled=roleSaving||settingsOption()?.dataset.unavailable==='true';
         $('host-library-role-help').textContent=verified?
             'One Parent supplies the shared library. Children use the Parent’s library. Solitary players keep independent libraries.':
-            canVerify?'Stop playback, then verify the library helper before assigning a shared library role or syncing.':
+            canVerify?'Verify the library helper before assigning a shared library role or syncing.':
             saved==='solitary'?'This player is outside the shared library.':
             'Restore the managed connection or change this player’s role to Solitary before syncing.';
-        for(const id of ['host-library-preview','host-library-force','host-library-upload','host-library-preview-results']){
-            $(id).toggleAttribute('inert',!verified||settingsOption()?.dataset.unavailable==='true');
+        const unavailable=settingsOption()?.dataset.unavailable==='true';
+        const uploadBlocked=unavailable||!verified||uploadBusy;
+        $('host-library-file').disabled=$('host-library-upload').querySelector('button').disabled=uploadBlocked;
+        $('host-library-upload-help').textContent=unavailable?
+            'Upload unavailable while this player is offline or its availability is unknown.':
+            !verified?'Verify this player’s library helper to choose and upload a file.':'';
+        for(const id of ['host-library-preview','host-library-force','host-library-preview-results']){
+            $(id).toggleAttribute('inert',!verified||unavailable);
         }
     }
     libraryRole.onchange=()=>{roleDirty=true;libraryRoleStatus.textContent='';renderLibraryRole(state);};
@@ -788,6 +795,14 @@ function initializeHostDesk() {
         libraryRoleStatus.textContent='Checking the library helper…';
         try{
             let job=await api('/api/host/local-library-verify',{device});
+            if(job.phase==='confirm_playback'){
+                if(selectedDevice()!==device)return;
+                if(!confirm('Checking file checksums while music plays may cause stuttering or slow the player. If you notice a problem, pause playback before trying again. Verify now?')){
+                    libraryRoleStatus.textContent='';
+                    return;
+                }
+                job=await api('/api/host/local-library-verify',{device,allow_playback:true});
+            }
             while(job.phase==='running'&&selectedDevice()===device){
                 await new Promise(resolve=>setTimeout(resolve,1500));
                 job=await api('/api/host/local-library-verify-status',{device});
@@ -902,10 +917,11 @@ function initializeHostDesk() {
     $('host-library-upload').onsubmit=async event=>{
         event.preventDefault();
         const file=$('host-library-file').files[0], device=selectedDevice();
-        if(!file||!device)return;
+        if(!file||!device||$('host-library-file').disabled)return;
         $('host-library-force').hidden=true;
-        const status=$('host-library-preview-status'), button=event.currentTarget.querySelector('button');
-        button.disabled=true;
+        const status=$('host-library-preview-status');
+        uploadBusy=true;
+        renderLibraryRole(state);
         pendingWrites++;
         status.textContent='Uploading '+file.name+'…';
         try{
@@ -920,7 +936,7 @@ function initializeHostDesk() {
                 $('host-library-file').value='';
             }
         }catch(error){if(selectedDevice()===device)status.textContent=error.message;}
-        finally{pendingWrites--;button.disabled=false;}
+        finally{pendingWrites--;uploadBusy=false;renderLibraryRole(state);}
     };
     $('host-library-preview').onclick=async event=>{
         const button=event.currentTarget, device=selectedDevice();
@@ -1338,8 +1354,8 @@ function initializeHostDesk() {
         const option=current.host?settingsOption():null;
         const device=option?.value||'';
         $('host-spotify-volume-help').textContent=localSettingsFor(device,current)?.enabled?
-            'UnicornTunes restores the last level applied here when this player comes online after a reboot.':
-            'Spotify playback on the selected Connect player.';
+            'Changes Spotify only. UnicornTunes restores the last level applied here after this player reboots.':
+            'Changes Spotify on the selected Connect player.';
         const localLinked=!!device&&option?.dataset.unavailable!=='true'&&!!localSettingsFor(device,current)?.enabled;
         const changed=volumeDevice!==device||outputAvailable!==localLinked;
         $('host-volume-device').textContent=option?.dataset.name||'Choose a player in Player settings.';
@@ -1367,7 +1383,8 @@ function initializeHostDesk() {
         for(const id of ['local-scan','loudness-refresh','loudness-cancel','loudness-enabled','loudness-target','loudness-output']){
             if(changed)$(id).disabled=!localLinked;
         }
-        $('host-local-volume-binding').textContent=localLinked?'':'Select the player linked to MPD to apply local levels.';
+        $('host-local-volume-binding').textContent=localLinked?'':option?.dataset.unavailable==='true'?
+            'The player is unavailable. Reconnect it to apply a local level.':'Link this player to MPD to apply a local level.';
     }
 
     function reportOutput(result){
@@ -1390,20 +1407,45 @@ function initializeHostDesk() {
             if(generation===outputGeneration)pulseStatus.textContent=error.message;
         }
     }
+    async function loadLocalVolume(device){
+        if(!outputAvailable)return;
+        const generation=volumeSelectionGeneration;
+        const status=$('local-volume-status'), field=$('local-volume');
+        status.textContent='Checking MPD level…';
+        try{
+            const result=await api('/api/host/local-volume-status',{device});
+            if(generation!==volumeSelectionGeneration)return;
+            const saved=result.reference??result.fixed;
+            if(!field.dataset.dirty&&document.activeElement!==field)field.value=saved;
+            status.textContent=(result.reference===undefined?'Saved fixed level: ':'Saved reference: ')+saved+
+                (result.mpd_volume===null?' · MPD level unavailable':' · Current MPD level: '+result.mpd_volume);
+        }catch(error){if(generation===volumeSelectionGeneration)status.textContent=error.message;}
+    }
     $('host-refresh-volumes').onclick=async event=>{
         const button=event.currentTarget;
         button.disabled=true;
         const device=selectedDevice();
-        try{await loadDevices();if(device===selectedDevice())await loadOutput();}finally{button.disabled=false;}
+        try{
+            await Promise.all([loadDevices(),refresh()]);
+            if(device===selectedDevice())await Promise.all([loadOutput(),loadLocalVolume(device)]);
+        }finally{button.disabled=false;}
     };
     $('host-spotify-volume-form').onsubmit=async event=>{
         event.preventDefault();
         const device=volumeDevice, generation=volumeSelectionGeneration;
+        const requested=spotifyLevel.valueAsNumber;
         spotifyBusy=spotifySave.disabled=true;
         try{
-            await api('/api/host/spotify-volume',{device,volume:spotifyLevel.valueAsNumber});
-            if(device===volumeDevice)delete spotifyLevel.dataset.dirty;
-            if(generation===volumeSelectionGeneration)spotifyStatus.textContent='Spotify accepted the change. Refresh volume levels to confirm.';
+            await api('/api/host/spotify-volume',{device,volume:requested});
+            if(generation!==volumeSelectionGeneration)return;
+            if(spotifyLevel.valueAsNumber===requested)delete spotifyLevel.dataset.dirty;
+            await loadDevices();
+            if(generation!==volumeSelectionGeneration)return;
+            const reported=settingsOption()?.dataset.volume;
+            spotifyStatus.textContent=reported===undefined||reported===''?
+                'Spotify accepted '+requested+'%, but has not reported the current level.':
+                Number(reported)===requested?'Spotify confirms '+requested+'%.':
+                'Spotify accepted '+requested+'% and currently reports '+reported+'%. Refresh to check again.';
         }catch(error){if(generation===volumeSelectionGeneration)spotifyStatus.textContent=error.message;}
         finally{spotifyBusy=false;spotifySave.disabled=spotifyLevel.disabled;}
     };

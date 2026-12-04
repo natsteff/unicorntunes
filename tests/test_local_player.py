@@ -102,6 +102,29 @@ class LocalPlayerTests(unittest.TestCase):
         self.assertFalse(data['index_needs_scan'])
         self.app.api.api.call.assert_not_called()
 
+    def test_verify_library_helper_during_playback_requires_explicit_confirmation(self):
+        self.app.action(self.sid, '/api/host/local-config',
+                        dict(enabled=True, host='garage.example', user='audio', device='garage'))
+        garage = self.app.linked_player('garage')
+        garage.library_inventory = Mock(return_value={'files':{}, 'free_bytes':1000})
+        self.app.device = 'lounge'
+        self.app.enabled = True
+        route = '/api/host/local-library-verify'
+        self.assertEqual(self.app.action(self.sid, route, {'device':'garage'}), {'phase':'confirm_playback'})
+        self.assertFalse(self.app.library_helper_verified('garage'))
+        garage.library_inventory.assert_not_called()
+        self.app.library_preview_job = {'phase':'running'}
+        with self.assertRaisesRegex(f.Failure, 'current library operation'):
+            self.app.action(self.sid, route, {'device':'garage','allow_playback':True})
+        self.app.library_preview_job = None
+        with patch('local_player.threading.Thread', side_effect=lambda target, daemon:Mock(start=target)):
+            self.assertEqual(self.app.action(self.sid, route, {'device':'garage','allow_playback':True}),
+                             {'phase':'ready'})
+        self.assertTrue(self.app.library_helper_verified('garage'))
+        self.assertTrue(self.app.enabled)
+        self.assertEqual(self.app.device, 'lounge')
+        self.app.api.api.call.assert_not_called()
+
     def test_scan_warning_names_the_library_player_and_host_control(self):
         for device in ('garage', 'lounge'):
             self.app.action(self.sid, '/api/host/local-config',
@@ -178,6 +201,24 @@ class LocalPlayerTests(unittest.TestCase):
             self.assertEqual(result, {'sink':'analog','volume':40,'muted':True})
             self.assertEqual([args[0] for args, _ in pulse.call_args_list if args[0][1].startswith('set')],
                              [['pactl','set-sink-volume','analog','40%']])
+
+    def test_local_volume_status_distinguishes_reference_from_live_level(self):
+        for device, volume in (('garage', 63), ('lounge', 45)):
+            self.app.action(self.sid, '/api/host/local-config',
+                            dict(enabled=True, host=device+'.example', user='audio', device=device, volume=volume))
+        self.app.device = 'garage'
+        garage, lounge = (self.app.linked_player(device) for device in ('garage','lounge'))
+        lounge.config.update(normalization_enabled=True, normalized_volume=95)
+        lounge.call = Mock(return_value={'state':'play','volume':'61'})
+        garage.call = Mock(return_value={'state':'stop','volume':'-1'})
+        route = '/api/host/local-volume-status'
+        self.assertEqual(self.app.action(self.sid, route, {'device':'lounge'}),
+                         {'reference':95,'mpd_volume':61,'state':'play'})
+        garage.call.assert_not_called()
+        self.assertEqual(self.app.action(self.sid, route, {'device':'garage'}),
+                         {'fixed':63,'mpd_volume':None,'state':'stop'})
+        lounge.call.assert_called_once_with('status')
+        self.app.api.api.call.assert_not_called()
 
     def test_spotify_volume_requires_host_and_explicit_supported_device(self):
         guest, _ = self.app.session('')
