@@ -690,6 +690,8 @@ class RoomFeatures(RequestHistory):
                 'active_gathering': self.meta('active_gathering_profile', {}) if host else {},
                 'waiting_request_limit': self.waiting_request_limit(),
                 'local_library_roles': self.meta('local_library_roles', {}) if host else {},
+                'local_library_verified': {device:self.library_helper_verified(device)
+                                           for device in self.meta('local_library_verified', {})} if host else {},
                 'player_waiting_limits': self.meta('player_waiting_limits', {}) if host else {},
                 'player_blocklists': self.meta('player_blocklists', {}) if host else {},
                 'version': os.environ.get('UNICORNTUNES_VERSION', '0.3.0-dev'),

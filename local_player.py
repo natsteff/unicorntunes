@@ -146,6 +146,7 @@ class LocalPlayback:
         self.boot_probe_devices = {}
         self.artist_catalog_cache = {}
         self.library_preview_job = None
+        self.library_verification_jobs = {}
 
     def linked_player(self, device):
         if device and self.primary_local_config.get('device') == device:
@@ -190,8 +191,8 @@ class LocalPlayback:
     def set_library_role(self, device, role):
         if self.library_writes_running():
             raise f.Failure('Wait for the library operation to finish before changing roles.')
-        if not isinstance(device, str) or not self.linked_player(device):
-            raise f.Failure('Save a managed connection for this player first.')
+        if not isinstance(device, str) or not device:
+            raise f.Failure('Choose a player first.')
         if role not in ('solitary', 'parent', 'child'):
             raise f.Failure('Choose Solitary, Parent, or Child.')
         roles = self.meta('local_library_roles', {})
@@ -205,9 +206,50 @@ class LocalPlayback:
         if role == 'solitary':
             roles.pop(device, None)
         else:
+            if not self.library_helper_verified(device):
+                raise f.Failure('Verify the library helper on this player before assigning Parent or Child.')
             roles[device] = role
         self.set_meta('local_library_roles', roles)
         return {'role':role}
+
+    @staticmethod
+    def library_connection_signature(provider):
+        return [provider.config.get(key) for key in ('host', 'user', 'port')]
+
+    def library_helper_verified(self, device):
+        provider = self.linked_player(device)
+        return bool(provider and provider.config.get('enabled') and
+                    self.meta('local_library_verified', {}).get(device) == self.library_connection_signature(provider))
+
+    def check_library_helper(self, device):
+        provider = self.linked_player(device)
+        if not provider or not provider.config.get('enabled'):
+            raise f.Failure('Save and enable a managed connection first.')
+        job = self.library_verification_jobs.get(device, {})
+        if job.get('phase') == 'running':
+            return dict(job)
+        if not self.library_idle() or (self.library_preview_job or {}).get('phase') in ('running', 'syncing'):
+            raise f.Failure('Stop playback and wait for library operations to finish before checking the helper.')
+        signature = self.library_connection_signature(provider)
+        job = {'phase':'running'}
+        self.library_verification_jobs[device] = job
+
+        def verify():
+            try:
+                provider.library_inventory()
+                with self.lock:
+                    if self.linked_player(device) is not provider or not provider.config.get('enabled'):
+                        raise f.Failure('The connection changed. Check the library helper again.')
+                    verified = self.meta('local_library_verified', {})
+                    verified[device] = signature
+                    self.set_meta('local_library_verified', verified)
+            except (f.Failure, OSError) as error:
+                job.update(phase='failed', error=str(error))
+            else:
+                job.update(phase='ready')
+
+        threading.Thread(target=verify, daemon=True).start()
+        return dict(job)
 
     @staticmethod
     def library_difference(parent, child):
@@ -241,6 +283,8 @@ class LocalPlayback:
         provider = self.linked_player(device)
         if self.meta('local_library_roles', {}).get(device) != 'parent' or not provider or not provider.config.get('enabled'):
             raise f.Failure('Select an available Parent with an enabled managed connection.')
+        if not self.library_helper_verified(device):
+            raise f.Failure('Verify the Parent’s library helper before managing files.')
         if not self.library_idle() or (self.library_preview_job or {}).get('phase') in ('running','syncing'):
             raise f.Failure('Stop playback and wait for the current library operation.')
         job = {'device':device, 'phase':'syncing'}
@@ -292,6 +336,8 @@ class LocalPlayback:
             raise f.Failure('Run a fresh sync preview first.')
         if not self.library_idle():
             raise f.Failure('Stop playback before syncing a library.')
+        if not self.library_helper_verified(device):
+            raise f.Failure('Verify the Parent’s library helper before syncing.')
         pending = [child for child in job['children'] if child.get('error') or not child['enough_space']]
         if pending and allow_pending is not True:
             raise f.Failure('Some Children cannot sync. Wait or explicitly sync only reachable players with enough space.')
@@ -375,14 +421,16 @@ class LocalPlayback:
         parent = self.linked_player(device)
         if roles.get(device) != 'parent' or not parent or not parent.config.get('enabled'):
             raise f.Failure('Select the Parent with an enabled managed connection.')
+        if not self.library_helper_verified(device):
+            raise f.Failure('Verify the Parent’s library helper before previewing a sync.')
         if not self.library_idle():
             raise f.Failure('Stop playback before previewing a library sync.')
         if self.library_preview_job and self.library_preview_job['phase'] in ('running', 'syncing'):
             raise f.Failure('A library preview is already running.')
-        children = [(key, self.player_display_name(key), self.linked_player(key))
+        children = [(key, self.player_display_name(key), self.linked_player(key), self.library_helper_verified(key))
                     for key, role in roles.items() if role == 'child']
         import secrets
-        connections = {key:dict(provider.config) for key, _, provider in children if provider}
+        connections = {key:dict(provider.config) for key, _, provider, _ in children if provider}
         connections[device] = dict(parent.config)
         job = {'device':device, 'phase':'running','id':secrets.token_urlsafe(18), 'connections':connections}
         self.library_preview_job = job
@@ -393,12 +441,14 @@ class LocalPlayback:
                 missing = sorted(path for path, item in source['files'].items() if not item['measured'])
                 results = []
                 signatures = {}
-                for key, name, provider in children:
+                for key, name, provider, verified in children:
                     result = {'device':key, 'name':name}
                     if self.enabled or self.startup_pending or (self.now or {}).get('playing'):
                         result['error'] = 'Playback started. Stop playback before previewing this player.'
                     elif not provider or not provider.config.get('enabled'):
                         result['error'] = 'The managed connection is disabled or missing.'
+                    elif not verified:
+                        result['error'] = 'Verify this Child’s library helper in Player settings.'
                     else:
                         try:
                             destination = provider.library_inventory()
@@ -596,6 +646,26 @@ class LocalPlayback:
             del progress[device]
             self.set_meta('shutdown_progress', progress)
         previous = self.meta('boot_start_status', {}).get(device, {})
+        saved = self.meta('player_spotify_volume', {}).get(device, {})
+        restored = self.meta('player_spotify_volume_boot', {})
+        devices = None
+        if (not self.library_writes_running() and type(saved.get('volume')) is int
+                and saved.get('applied_at', 0) < time.time() - uptime
+                and restored.get(device) != boot_id):
+            try:
+                devices = self.api.call('/me/player/devices').get('devices', [])
+                selected = next((row for row in devices if row.get('id') == device
+                                 and not row.get('is_restricted') and row.get('supports_volume') is True), None)
+                if selected:
+                    if selected.get('volume_percent') != saved['volume']:
+                        self.api.call('/me/player/volume', 'PUT',
+                                      params={'device_id':device, 'volume_percent':saved['volume']})
+                    restored[device] = boot_id
+                    self.set_meta('player_spotify_volume_boot', restored)
+            except f.Failure:
+                # Connect can report the device before accepting a volume command.
+                # Retry on the next boot probe without blocking session startup.
+                devices = None
         if uptime > 600:
             if previous.get('boot_id') == boot_id and not previous.get('consumed'):
                 self.update_boot_status(device, boot_id, 'Power-on start timed out waiting for playback.', True)
@@ -624,7 +694,8 @@ class LocalPlayback:
             return
         local_status = None
         try:
-            devices = self.api.call('/me/player/devices').get('devices', [])
+            if devices is None:
+                devices = self.api.call('/me/player/devices').get('devices', [])
             if not any(item.get('id') == device and not item.get('is_restricted') for item in devices):
                 report(f'{self.player_display_name(device)} booted. Waiting for its Soloist player to appear.')
                 return
@@ -1018,6 +1089,13 @@ class LocalPlayback:
             self.set_meta('soloist_update_schedule_message', str(error))
 
     def local_action(self,sid,route,body):
+        if route in ('/api/host/local-library-verify', '/api/host/local-library-verify-status'):
+            device = body.get('device')
+            if not isinstance(device, str) or not device:
+                raise f.Failure('Choose a player first.')
+            if route.endswith('-status'):
+                return dict(self.library_verification_jobs.get(device, {'phase':'idle'}))
+            return self.check_library_helper(device)
         if route == '/api/host/local-library-delete':
             if body.get('confirm') is not True:
                 raise f.Failure('Confirm the Parent file to delete.')

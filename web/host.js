@@ -188,7 +188,8 @@ function initializeHostDesk() {
           <form id="host-library-role-form" class="host-settings-form">
             <label for="host-library-role">Library role</label>
             <select id="host-library-role"><option value="solitary">Solitary</option><option value="parent">Parent</option><option value="child">Child</option></select>
-            <p class="muted">One Parent supplies the shared library. Children use the Parent’s library. Solitary players keep independent libraries.</p>
+            <p class="muted" id="host-library-role-help"></p>
+            <button id="host-library-verify" class="secondary" type="button" hidden>Verify library helper</button>
             <button class="secondary" type="submit">Save library role</button>
             <p id="host-library-role-status" role="status"></p>
           </form>
@@ -198,9 +199,11 @@ function initializeHostDesk() {
             <p id="host-library-status" role="status"></p>
             <ul id="host-library-players"></ul>
             <details><summary>Indexed music</summary><ul id="host-library-tracks"></ul></details>
-            <button id="host-library-preview" type="button" class="secondary">Preview sync</button>
-            <a href="#host-loudness-slot" id="host-library-analysis-link">Open library scan and loudness analysis</a>
-            <form id="host-library-upload">
+            <div class="host-library-actions">
+              <button id="host-library-preview" type="button" class="secondary">Preview sync</button>
+              <a href="#host-loudness-slot" id="host-library-analysis-link">Open library scan and loudness analysis</a>
+            </div>
+            <form id="host-library-upload" class="host-settings-form">
               <label for="host-library-file">Upload an audio file</label>
               <input id="host-library-file" type="file" accept=".aac,.aiff,.alac,.ape,.flac,.m4a,.mp3,.ogg,.opus,.wav,.wma" required>
               <button type="submit" class="secondary">Upload</button>
@@ -270,7 +273,7 @@ function initializeHostDesk() {
           <button id="host-refresh-volumes" type="button" class="secondary">Refresh volume levels</button>
           <div class="host-volume-grid">
             <form id="host-spotify-volume-form">
-              <h5>Spotify volume</h5><p class="muted">Spotify playback on the selected Connect player.</p>
+              <h5>Spotify volume</h5><p class="muted" id="host-spotify-volume-help">Spotify playback on the selected Connect player.</p>
               <label for="host-spotify-volume">Spotify level (0–100)</label><input id="host-spotify-volume" placeholder="Unavailable" type="number" min="0" max="100" step="1" required>
               <button type="submit" class="secondary">Apply Spotify volume</button><p id="host-spotify-volume-status" role="status"></p>
             </form>
@@ -720,7 +723,8 @@ function initializeHostDesk() {
     const blockedTracks=$('host-blocked-tracks'), blockedArtists=$('host-blocked-artists');
     const libraryRoleForm=$('host-library-role-form');
     const libraryRole=$('host-library-role');
-    const libraryRoleSave=libraryRoleForm.querySelector('button');
+    const libraryRoleSave=libraryRoleForm.querySelector('[type=submit]');
+    const libraryVerify=$('host-library-verify');
     const libraryRoleStatus=$('host-library-role-status');
     let roleDevice='', roleSaving=false, roleDirty=false;
     function renderLibraryRole(current){
@@ -737,15 +741,46 @@ function initializeHostDesk() {
             $('host-library-force').hidden=true;
             $('host-library-file').value='';
         }
-        $('host-library-manager').hidden=current.local_library_roles?.[device]!=='parent';
-        if(!roleDirty)libraryRole.value=current.local_library_roles?.[device]||'solitary';
-        const linked=Boolean(localSettingsFor(device,current));
-        libraryRole.disabled=libraryRoleSave.disabled=!linked||roleSaving;
+        const saved=current.local_library_roles?.[device]||'solitary';
+        const enabled=Boolean(localSettingsFor(device,current)?.enabled);
+        const verified=enabled&&current.local_library_verified?.[device]===true;
+        $('host-library-manager').hidden=saved!=='parent';
+        for(const option of libraryRole.options){
+            option.hidden=option.value!=='solitary'&&!verified&&option.value!==saved;
+            option.disabled=option.value!=='solitary'&&!verified;
+        }
+        if(!roleDirty||(!verified&&libraryRole.value!=='solitary'))libraryRole.value=saved;
+        libraryRole.disabled=!device||roleSaving||(!verified&&saved==='solitary');
+        libraryRoleSave.disabled=libraryRole.disabled||(!verified&&libraryRole.value!=='solitary');
+        libraryVerify.hidden=!enabled||verified;
+        libraryVerify.disabled=roleSaving||settingsOption()?.dataset.unavailable==='true';
+        $('host-library-role-help').textContent=verified?
+            'One Parent supplies the shared library. Children use the Parent’s library. Solitary players keep independent libraries.':
+            enabled?'Stop playback, then verify the library helper before assigning a shared library role or syncing.':
+            'Parent and Child require an enabled managed connection and a verified library helper.';
         for(const id of ['host-library-preview','host-library-force','host-library-upload','host-library-preview-results']){
-            $(id).toggleAttribute('inert',settingsOption()?.dataset.unavailable==='true');
+            $(id).toggleAttribute('inert',!verified||settingsOption()?.dataset.unavailable==='true');
         }
     }
-    libraryRole.onchange=()=>{roleDirty=true;libraryRoleStatus.textContent='';};
+    libraryRole.onchange=()=>{roleDirty=true;libraryRoleStatus.textContent='';renderLibraryRole(state);};
+    libraryVerify.onclick=async()=>{
+        const device=selectedDevice();
+        roleSaving=true;
+        renderLibraryRole(state);
+        libraryRoleStatus.textContent='Checking the library helper…';
+        try{
+            let job=await api('/api/host/local-library-verify',{device});
+            while(job.phase==='running'&&selectedDevice()===device){
+                await new Promise(resolve=>setTimeout(resolve,1500));
+                job=await api('/api/host/local-library-verify-status',{device});
+            }
+            if(selectedDevice()!==device)return;
+            if(job.phase!=='ready')throw Error(job.error||'The library helper could not be verified.');
+            await refresh();
+            if(selectedDevice()===device)libraryRoleStatus.textContent='Library helper verified.';
+        }catch(error){if(selectedDevice()===device)libraryRoleStatus.textContent=error.message;}
+        finally{roleSaving=false;renderLibraryRole(state);}
+    };
     libraryRoleForm.onsubmit=async event=>{
         event.preventDefault();
         const device=selectedDevice();
@@ -1261,6 +1296,9 @@ function initializeHostDesk() {
     function renderVolumeControls(current){
         const option=current.host?settingsOption():null;
         const device=option?.value||'';
+        $('host-spotify-volume-help').textContent=localSettingsFor(device,current)?.enabled?
+            'UnicornTunes restores the last level applied here when this player comes online after a reboot.':
+            'Spotify playback on the selected Connect player.';
         const localLinked=!!device&&option?.dataset.unavailable!=='true'&&!!localSettingsFor(device,current)?.enabled;
         const changed=volumeDevice!==device||outputAvailable!==localLinked;
         $('host-volume-device').textContent=option?.dataset.name||'Choose a player in Player settings.';

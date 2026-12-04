@@ -937,7 +937,8 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
                     'player_main_headline', 'player_background_shuffle', 'player_auto_start',
                     'player_shortcut_links', 'player_waiting_limits', 'player_blocklists',
                     'background_defaults', 'boot_start_status', 'shutdown_progress',
-                    'local_library_space', 'local_library_index_verified_at', 'additional_local_players'):
+                    'local_library_space', 'local_library_index_verified_at', 'additional_local_players',
+                    'player_spotify_volume', 'player_spotify_volume_boot', 'local_library_verified'):
             values = self.meta(key, {})
             if device in values:
                 values.pop(device)
@@ -1016,6 +1017,11 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
             if not selected or selected.get('is_restricted') or selected.get('supports_volume') is not True:
                 raise f.Failure('Spotify volume control is unavailable for this player.')
             self.api.call('/me/player/volume', 'PUT', params={'device_id':device, 'volume_percent':volume})
+            provider = self.linked_player(device)
+            if provider and provider.config.get('enabled'):
+                values = self.meta('player_spotify_volume', {})
+                values[device] = {'volume':volume, 'applied_at':time.time()}
+                self.set_meta('player_spotify_volume', values)
             return {'accepted':True}
         if route == '/api/host/diagnostics':
             return self.diagnostic_report()

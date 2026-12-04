@@ -92,3 +92,52 @@
 @media(max-width:600px){.host-start-actions { align-items: stretch; }}
 
 #host button[inert] { opacity: .5; cursor: default; }
+
+#host #host-panel-player :is(input:not([type=checkbox]),select,textarea){
+  width:100%;
+  min-width:0;
+  min-height:44px;
+  margin:0;
+  padding:10px 11px;
+  border:1px solid #666;
+  border-radius:6px;
+  background:#090909;
+  color:inherit;
+  font:inherit;
+}
+#host #host-panel-player .host-volume-grid input[type=number]{max-width:10rem}
+#host #host-panel-player textarea{min-height:5rem;resize:vertical}
+#host #host-panel-player textarea:focus-visible,
+#host #host-panel-player summary:focus-visible{outline:2px solid #e52521;outline-offset:3px}
+#host #host-panel-player :is(input,select,textarea):disabled{color:#aaa;border-color:#444}
+#host #host-panel-player input[type=file]::file-selector-button{
+  margin-inline-end:10px;
+  padding:6px 10px;
+  border:1px solid #666;
+  border-radius:4px;
+  background:transparent;
+  color:inherit;
+  font:inherit;
+}
+#host-panel-player .host-panel-heading{display:grid;justify-items:start;gap:10px}
+#host-panel-player .host-panel-heading h3{margin:0}
+#host #host-hide-device{min-height:44px;margin-top:4px}
+#host-hidden-devices summary,#host-library-manager summary{cursor:pointer}
+#host-hidden-devices li{padding-block:5px}
+#host-hidden-devices li button{margin:4px 6px 0 0}
+#host-library-manager{
+  display:grid;
+  justify-items:start;
+  gap:14px;
+  margin-top:20px;
+  padding-top:20px;
+  border-top:1px solid #393939;
+  overflow-wrap:anywhere;
+}
+#host-library-manager h5{margin:0;font-size:16px}
+#host-library-manager > ul{margin:0;padding-inline-start:22px}
+#host-library-manager > :is(p,ul,div):empty,
+#host-panel-player .host-panel-heading p:empty,
+#host-panel-player .host-settings-form p:empty{display:none}
+.host-library-actions{display:flex;align-items:center;flex-wrap:wrap;gap:12px 16px}
+#host #host-library-upload{width:min(100%,36rem);margin:4px 0 0}

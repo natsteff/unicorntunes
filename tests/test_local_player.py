@@ -68,6 +68,13 @@ class LocalPlayerTests(unittest.TestCase):
                             dict(enabled=True, host=device+'.example', user='audio', port=22, device=device, volume=50))
         with self.assertRaisesRegex(f.Failure, 'Parent first'):
             self.app.action(self.sid, roles, {'device':'lounge','role':'child'})
+        with self.assertRaisesRegex(f.Failure, 'Verify'):
+            self.app.action(self.sid, roles, {'device':'garage','role':'parent'})
+        for device in ('garage','lounge'):
+            self.app.linked_player(device).library_inventory = Mock(return_value={'files':{},'free_bytes':1000})
+        with patch('local_player.threading.Thread', side_effect=lambda target, daemon:Mock(start=target)):
+            for device in ('garage','lounge'):
+                self.app.action(self.sid, '/api/host/local-library-verify', {'device':device})
         self.app.action(self.sid, roles, {'device':'garage','role':'parent'})
         with self.assertRaisesRegex(f.Failure, 'already has a Parent'):
             self.app.action(self.sid, roles, {'device':'lounge','role':'parent'})
@@ -184,6 +191,30 @@ class LocalPlayerTests(unittest.TestCase):
         self.app.api.api.call.return_value = {'devices':[{'id':'speaker','supports_volume':True}]}
         self.app.action(self.sid, route, body)
         self.app.api.api.call.assert_called_with('/me/player/volume', 'PUT', None, {'device_id':'speaker','volume_percent':0})
+
+    def test_managed_spotify_volume_restores_once_per_boot_and_targets_only_that_player(self):
+        self.app.local_config.update(enabled=True, device='garage')
+        self.app.set_meta('player_auto_start', {'garage':False})
+        self.app.device = 'lounge'
+        self.app.enabled = True
+        self.app.api.api.call.return_value = {'devices':[
+            {'id':'garage','supports_volume':True,'volume_percent':40},
+            {'id':'lounge','supports_volume':True,'volume_percent':35}]}
+        with patch('local_player.time.time', return_value=1000):
+            self.app.action(self.sid, '/api/host/spotify-volume', {'device':'garage','volume':75})
+        self.app.api.api.call.reset_mock()
+        with patch('local_player.time.time', return_value=1050):
+            self.app.handle_player_boot('garage', {'boot_id':'a'*36, 'uptime':100})
+        self.app.api.api.call.assert_not_called()
+        with patch('local_player.time.time', return_value=1200):
+            snapshot = {'boot_id':'b'*36, 'uptime':20}
+            self.app.handle_player_boot('garage', snapshot)
+            self.app.handle_player_boot('garage', snapshot)
+        self.assertEqual(self.app.api.api.call.call_count, 2)
+        self.app.api.api.call.assert_called_with('/me/player/volume', 'PUT', None,
+                                               {'device_id':'garage','volume_percent':75})
+        self.assertTrue(self.app.enabled)
+        self.assertEqual(self.app.device, 'lounge')
 
     def test_session_soloist_expiry_warning_is_host_only_and_configurable(self):
         self.app.device = 'speaker'
@@ -370,6 +401,7 @@ class LocalPlayerTests(unittest.TestCase):
         self.app.action(self.sid, prefix+'hide', {'device':'garage'})
         with self.assertRaises(f.Failure):
             self.app.action(self.sid, prefix+'delete', {'device':'garage'})
+        self.app.set_meta('local_library_verified', {'garage':['garage.example','audio',22]})
         self.app.set_library_role('garage', 'parent')
         with self.assertRaises(f.Failure):
             self.app.action(self.sid, prefix+'delete', {'device':'garage', 'confirm':True})
@@ -382,6 +414,8 @@ class LocalPlayerTests(unittest.TestCase):
 
     def test_sync_rechecks_preview_and_keeps_unreachable_child_pending(self):
         import hashlib
+        self.app.set_meta('local_library_verified', {device:[device+'.example','audio',22]
+                                                   for device in ('garage','lounge','spare')})
         for device in ('garage','lounge','spare'):
             self.app.action(self.sid, '/api/host/local-config',
                             dict(enabled=True, host=device+'.example', user='audio', device=device))
