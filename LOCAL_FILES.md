@@ -185,7 +185,7 @@ For a listening check, keep the amplifier and Player output steady. Compare a Sp
 
 ## Manage and sync the Parent library
 
-Assign one Parent and one or more Children in Player settings. With playback stopped, the Local Music Manager can upload an audio file to the Parent and compare its contents with the Children. The preview reads relative paths and SHA-256 checksums on each player. It shows which Child files would change or be removed, how much staging space is needed, and which Parent files lack compatible loudness measurements.
+Assign one Parent and one or more Children in Player settings. The Local Music Manager can upload audio files to an idle Parent while another player plays. Stop playback before previewing or applying a sync. The preview reads relative paths and SHA-256 checksums on each player. It shows which Child files would change or be removed, how much staging space is needed, and which Parent files lack compatible loudness measurements.
 
 Install the separate library helper on the Parent and each Child as the audio user. Copy `library_agent.py` and `local_loudness.py` from the same UnicornTunes source revision into `~/.local/lib/unicorntunes/library/`. From the Docker Compose directory, generate a separate key as the container user and print its public key:
 
@@ -209,7 +209,7 @@ restrict,command="/usr/bin/python3 /home/foxtunes/.local/lib/unicorntunes/librar
 Keep the playback key and the verified host-key pins in place. Open **Host Desk → Player settings**, select each managed player, and choose **Verify library helper** before assigning Parent or Child. Verification can run during playback after confirmation. Pause playback before retrying if the checksum reads cause stuttering or slow the player. For a newly connected Solitary player, first use **Test connection** under **Local-file player connection** to confirm the playback helper. Existing assignments remain saved while you verify them. Then select the Parent and click **Preview sync** in **Local Music Manager**.
 
 
-Open **Manage Parent files** in the preview to remove an individual file from the Parent. Uploads accept one audio file up to 256 MiB at a time. If you use a reverse proxy, its request body limit must allow uploads of the intended size. Files with an existing name require explicit removal before uploading a replacement.
+Open **Manage Parent files** in the preview to remove an individual file from the Parent. Select up to 64 audio files, up to 256 MiB per file and 1 GiB per batch. If you use a reverse proxy, its request body limit must allow the intended batch size. Duplicate filenames are reported while the remaining files continue. After a batch, UnicornTunes refreshes the index. Once you have finished uploading, open **Local library scan & loudness matching** and select **Scan library changes** to start analysis. If an older saved index has no filenames, use **Read missing filenames** under **Indexed music**.
 
 Review each Child’s additions, replacements and removals before choosing **Force sync**. If a Child is unavailable or lacks space, you can wait or explicitly sync the remaining Children and preview again later to retry the pending ones. Separately check each player’s output and local volume calibration after syncing.
 

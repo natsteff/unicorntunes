@@ -72,6 +72,8 @@ class LocalPlayerTests(unittest.TestCase):
             self.app.action(self.sid, roles, {'device':'garage','role':'parent'})
         for device in ('garage','lounge'):
             self.app.linked_player(device).library_inventory = Mock(return_value={'files':{},'free_bytes':1000})
+            self.app.linked_player(device).call = Mock(return_value={'state':'stop'})
+        self.app.api.api.call.return_value = {}
         with patch('local_player.threading.Thread', side_effect=lambda target, daemon:Mock(start=target)):
             for device in ('garage','lounge'):
                 self.app.action(self.sid, '/api/host/local-library-verify', {'device':device})
@@ -100,17 +102,17 @@ class LocalPlayerTests(unittest.TestCase):
         data = self.app.action(self.sid, route, {'device':'garage'})
         self.assertEqual(data['index_verified_at'], 1234)
         self.assertFalse(data['index_needs_scan'])
-        self.app.api.api.call.assert_not_called()
+        self.assertTrue(all(call.args[0]=='/me/player' and call.args[1]=='GET' for call in self.app.api.api.call.call_args_list))
 
     def test_verify_library_helper_during_playback_requires_explicit_confirmation(self):
         self.app.action(self.sid, '/api/host/local-config',
                         dict(enabled=True, host='garage.example', user='audio', device='garage'))
         garage = self.app.linked_player('garage')
         garage.library_inventory = Mock(return_value={'files':{}, 'free_bytes':1000})
-        self.app.device = 'lounge'
+        self.app.device = 'garage'
         self.app.enabled = True
         route = '/api/host/local-library-verify'
-        self.assertEqual(self.app.action(self.sid, route, {'device':'garage'}), {'phase':'confirm_playback'})
+        self.assertEqual(self.app.action(self.sid, route, {'device':'garage'}), {'phase':'confirm_playback','playback':'playing'})
         self.assertFalse(self.app.library_helper_verified('garage'))
         garage.library_inventory.assert_not_called()
         self.app.library_preview_job = {'phase':'running'}
@@ -122,8 +124,60 @@ class LocalPlayerTests(unittest.TestCase):
                              {'phase':'ready'})
         self.assertTrue(self.app.library_helper_verified('garage'))
         self.assertTrue(self.app.enabled)
-        self.assertEqual(self.app.device, 'lounge')
+        self.assertEqual(self.app.device, 'garage')
         self.app.api.api.call.assert_not_called()
+
+    def test_standby_parent_batch_upload_skips_duplicates_without_starting_analysis(self):
+        from io import BytesIO
+        for device in ('garage','lounge'):
+            self.app.action(self.sid, '/api/host/local-config',
+                            dict(enabled=True, host=device+'.example', user='audio', device=device))
+        garage = self.app.linked_player('garage')
+        self.app.set_meta('local_library_verified', {'garage':['garage.example','audio',22]})
+        self.app.set_library_role('garage', 'parent')
+        self.app.device = 'lounge'
+        self.app.enabled = True
+        self.app.api.api.call.return_value = {'is_playing':True, 'device':{'id':'lounge'}}
+        garage.call = Mock(return_value={'state':'stop'})
+        garage.library_inventory = Mock(return_value={'files':{'old.mp3':{'size':3,'sha256':'a'*64}},'free_bytes':1000})
+        route = '/api/host/local-library-verify'
+        applied = []
+
+        def save(payload):
+            self.assertTrue(self.app.library_writes_running('garage'))
+            self.assertFalse(self.app.library_writes_running('lounge'))
+            header = json.loads(payload.readline())
+            applied.append((next(iter(header['incoming'])), payload.read()))
+            return {'added':1}
+
+        garage.apply_library_changes = save
+        with patch('local_player.threading.Thread', side_effect=lambda target, daemon:Mock(start=target)), \
+                patch.object(self.app, 'scan_local', return_value={'count':3}) as scan:
+            self.assertEqual(self.app.action(self.sid, route, {'device':'garage'})['phase'], 'ready')
+            job = self.app.parent_library_upload('garage',
+                    [('old.mp3',0,3),('new.mp3',3,3),('last.mp3',6,4)], BytesIO(b'oldnewlast'))
+        self.assertEqual(applied, [('new.mp3',b'new'),('last.mp3',b'last')])
+        self.assertIn('already exists', job['results'][0]['error'])
+        self.assertTrue(job['remind_analysis'])
+        scan.assert_called_once_with(garage, start_analysis=False)
+        self.assertTrue(self.app.enabled)
+        self.assertEqual(self.app.device, 'lounge')
+
+    def test_parent_overview_sorts_and_labels_by_host_only_filename(self):
+        import hashlib
+        self.app.action(self.sid, '/api/host/local-config',
+                        dict(enabled=True, host='garage.example', user='audio', device='garage'))
+        self.app.set_meta('local_library_verified', {'garage':['garage.example','audio',22]})
+        self.app.set_library_role('garage', 'parent')
+        filenames = ['Z.mp3','a.mp3']
+        for filename in filenames:
+            uri = 'local:'+hashlib.sha256(filename.encode()).hexdigest()
+            self.app.db.execute('INSERT INTO local_tracks VALUES(?,?)',
+                                (uri,json.dumps({'uri':uri,'name':'Demo','artists':'Artist'})))
+        self.app.save_library_filenames('garage', {'files':dict.fromkeys(filenames)})
+        data = self.app.action(self.sid, '/api/host/local-library-overview', {'device':'garage'})
+        self.assertEqual([row['filename'] for row in data['tracks']], ['a.mp3','Z.mp3'])
+        self.assertTrue(all('filename' not in json.loads(row['metadata']) for row in self.app.indexed_tracks('garage')))
 
     def test_scan_warning_names_the_library_player_and_host_control(self):
         for device in ('garage', 'lounge'):

@@ -141,3 +141,4 @@
 #host-panel-player .host-settings-form p:empty{display:none}
 .host-library-actions{display:flex;align-items:center;flex-wrap:wrap;gap:12px 16px}
 #host #host-library-upload{width:min(100%,36rem);margin:4px 0 0}
+#host-panel-room .host-panel-heading .buttons{margin-top:14px}

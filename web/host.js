@@ -160,9 +160,9 @@ function initializeHostDesk() {
         <button type="button" class="secondary" data-host-volume>Local library scan &amp; loudness matching</button>
       </section>
       <section id="host-panel-room" class="host-panel" role="tabpanel" aria-labelledby="host-tab-room" tabindex="0" hidden>
-        <div class="host-panel-heading"><h3>Gathering Setup</h3><p>Save a playlist, rules, and theme for events you host again. Choose a profile in Playback when you’re ready to start a new gathering.</p></div>
-        <div class="host-card">
-          <div class="buttons"><button type="button" id="host-add-gathering-profile">New gathering profile</button></div>
+        <div class="host-panel-heading"><h3>Gathering Setup</h3><p>Save a playlist, rules, and theme for events you host again. Choose a profile in Playback when you’re ready to start a new gathering.</p>
+          <div class="buttons"><button type="button" id="host-add-gathering-profile">New gathering profile</button></div></div>
+        <div class="host-card"><h4>Existing Gathering Profiles</h4>
           <div id="host-gathering-profiles"></div>
         </div>
         <section id="host-profile-editor" class="host-card" aria-labelledby="host-profile-title" hidden>
@@ -202,14 +202,16 @@ function initializeHostDesk() {
             <button id="host-library-read" type="button" class="secondary">View library and drive space</button>
             <p id="host-library-status" role="status"></p>
             <ul id="host-library-players"></ul>
-            <details><summary>Indexed music</summary><ul id="host-library-tracks"></ul></details>
+            <details><summary>Indexed music</summary><ul id="host-library-tracks"></ul>
+              <button id="host-library-refresh-filenames" type="button" class="secondary" hidden>Read missing filenames</button>
+            </details>
             <div class="host-library-actions">
               <button id="host-library-preview" type="button" class="secondary">Preview sync</button>
               <a href="#host-loudness-slot" id="host-library-analysis-link">Open library scan and loudness analysis</a>
             </div>
             <form id="host-library-upload" class="host-settings-form">
-              <label for="host-library-file">Upload an audio file</label>
-              <input id="host-library-file" type="file" accept=".aac,.aiff,.alac,.ape,.flac,.m4a,.mp3,.ogg,.opus,.wav,.wma" aria-describedby="host-library-upload-help" required>
+              <label for="host-library-file">Upload audio files</label>
+              <input id="host-library-file" type="file" multiple accept=".aac,.aiff,.alac,.ape,.flac,.m4a,.mp3,.ogg,.opus,.wav,.wma" aria-describedby="host-library-upload-help" required>
               <button type="submit" class="secondary">Upload</button>
               <p id="host-library-upload-help" class="muted" role="status"></p>
             </form>
@@ -753,6 +755,7 @@ function initializeHostDesk() {
             $('host-library-status').textContent='';
             $('host-library-players').replaceChildren();
             $('host-library-tracks').replaceChildren();
+            $('host-library-refresh-filenames').hidden=true;
             $('host-library-preview-status').textContent='';
             $('host-library-preview-results').replaceChildren();
             $('host-library-force').hidden=true;
@@ -788,7 +791,7 @@ function initializeHostDesk() {
         }
     }
     libraryRole.onchange=()=>{roleDirty=true;libraryRoleStatus.textContent='';renderLibraryRole(state);};
-    libraryVerify.onclick=async()=>{
+    async function verifyLibrary(){
         const device=selectedDevice();
         roleSaving=true;
         renderLibraryRole(state);
@@ -797,7 +800,8 @@ function initializeHostDesk() {
             let job=await api('/api/host/local-library-verify',{device});
             if(job.phase==='confirm_playback'){
                 if(selectedDevice()!==device)return;
-                if(!confirm('Checking file checksums while music plays may cause stuttering or slow the player. If you notice a problem, pause playback before trying again. Verify now?')){
+                const reason=job.playback==='unknown'?'Could not confirm this player is idle.':'This player is playing.';
+                if(!confirm(reason+' Checking file checksums while it plays may cause stuttering or slow it down. If you notice a problem, pause playback on this player before trying again. Verify now?')){
                     libraryRoleStatus.textContent='';
                     return;
                 }
@@ -811,8 +815,17 @@ function initializeHostDesk() {
             if(job.phase!=='ready')throw Error(job.error||'The library helper could not be verified.');
             await refresh();
             if(selectedDevice()===device)libraryRoleStatus.textContent='Library helper verified.';
+            return true;
         }catch(error){if(selectedDevice()===device)libraryRoleStatus.textContent=error.message;}
         finally{roleSaving=false;renderLibraryRole(state);}
+    }
+    libraryVerify.onclick=verifyLibrary;
+    $('host-library-refresh-filenames').onclick=async event=>{
+        const button=event.currentTarget, device=selectedDevice();
+        button.disabled=true;
+        try{
+            if(await verifyLibrary()&&selectedDevice()===device)$('host-library-read').click();
+        }finally{button.disabled=false;}
     };
     libraryRoleForm.onsubmit=async event=>{
         event.preventDefault();
@@ -843,8 +856,11 @@ function initializeHostDesk() {
         try{
             const data=await api('/api/host/local-library-overview',{device});
             if(!active())return;
-            $('host-library-tracks').replaceChildren(...data.tracks.map(track=>
-                el('li',[track.name,track.artists].filter(Boolean).join(' · '))));
+            $('host-library-tracks').replaceChildren(...data.tracks.map(track=>{
+                const metadata=[track.artists==='Unknown artist'?'':track.artists,track.name].filter(Boolean).join(' - ');
+                return el('li',track.filename?track.filename+(metadata?' ('+metadata+')':''):metadata);
+            }));
+            $('host-library-refresh-filenames').hidden=!data.tracks.some(track=>!track.filename);
             const verified=data.index_verified_at?
                 ' · verified '+new Date(data.index_verified_at*1000).toLocaleString():
                 ' · verification time unavailable';
@@ -879,8 +895,10 @@ function initializeHostDesk() {
     };
 
     $('host-library-analysis-link').onclick=()=>$('host-loudness-slot').closest('details').open=true;
-    async function waitForLibraryJob(device, job){
-        while(['running','syncing'].includes(job.phase)&&selectedDevice()===device){
+    async function waitForLibraryJob(device, job, trackUpload=false){
+        while(['running','syncing'].includes(job.phase)&&(trackUpload||selectedDevice()===device)){
+            if(trackUpload&&selectedDevice()===device)$('host-library-preview-status').textContent=
+                'Processing uploads: '+(job.completed||0)+' of '+job.total+' files.';
             await new Promise(resolve=>setTimeout(resolve,1500));
             job=await api('/api/host/local-library-preview-status',{device});
         }
@@ -888,13 +906,17 @@ function initializeHostDesk() {
     }
     function showLibraryOutcome(job){
         if(job.phase!=='finished')throw Error(job.error||'The library operation did not finish.');
-        $('host-library-preview-status').textContent=job.pending?'Sync finished with pending Children.':'Library operation finished.';
+        const status=$('host-library-preview-status');
+        status.textContent=job.warning||(job.upload?'Upload batch finished.':
+            job.pending?'Sync finished with pending Children.':'Library operation finished.');
+        if(job.remind_analysis)status.append(' When you’re done uploading, open library scan and loudness analysis and choose Scan library changes.');
         const results=$('host-library-preview-results');
         results.replaceChildren();
         for(const row of job.results){
-            const detail=[row.added===undefined?'':row.added+' added, '+row.replaced+' replaced, '+row.removed+' removed',
-                          row.skipped===undefined?'':row.skipped+' unchanged',row.error?'Pending: '+row.error:'',
-                          row.warning||'',row.backup?'Recovery copy: '+row.backup:''].filter(Boolean).join(' · ');
+            const detail=job.upload?(row.error||'Uploaded'):[
+                row.added===undefined?'':row.added+' added, '+row.replaced+' replaced, '+row.removed+' removed',
+                row.skipped===undefined?'':row.skipped+' unchanged',row.error?'Pending: '+row.error:'',
+                row.warning||'',row.backup?'Recovery copy: '+row.backup:''].filter(Boolean).join(' · ');
             results.append(el('p',row.name+' · '+detail));
         }
     }
@@ -916,24 +938,34 @@ function initializeHostDesk() {
     };
     $('host-library-upload').onsubmit=async event=>{
         event.preventDefault();
-        const file=$('host-library-file').files[0], device=selectedDevice();
-        if(!file||!device||$('host-library-file').disabled)return;
-        $('host-library-force').hidden=true;
+        const input=$('host-library-file'), device=selectedDevice();
+        if(!input.files.length||!device||input.disabled)return;
         const status=$('host-library-preview-status');
+        const files=Array.from(input.files);
+        const valid=files.filter(file=>file.size>0&&file.size<=256*1024**2);
+        const excluded=files.filter(file=>!valid.includes(file)).map(file=>({name:file.name,error:'Each file must be between 1 byte and 256 MiB.'}));
+        if(!valid.length||valid.length>64||valid.reduce((size,file)=>size+file.size,0)>1024**3){
+            status.textContent='Choose up to 64 audio files, with a maximum of 256 MiB each and 1 GiB per batch.';
+            return;
+        }
+        $('host-library-force').hidden=true;
         uploadBusy=true;
         renderLibraryRole(state);
         pendingWrites++;
-        status.textContent='Uploading '+file.name+'…';
+        status.textContent='Sending '+valid.length+(valid.length===1?' file…':' files…');
         try{
-            const query=new URLSearchParams({device,path:file.name});
+            const query=new URLSearchParams({device,batch:'1'});
+            const manifest=JSON.stringify(valid.map(file=>({name:file.name,size:file.size})))+'\n';
             const response=await fetch('/api/host/local-library-upload?'+query,{method:'POST',
-                headers:{'Content-Type':'application/octet-stream','X-FoxTunes-CSRF':csrf},body:file});
+                headers:{'Content-Type':'application/octet-stream','X-FoxTunes-CSRF':csrf},
+                body:new Blob([manifest,...valid],{type:'application/octet-stream'})});
             const started=await response.json();
             if(!response.ok)throw Error(started.error||'The upload failed.');
-            const job=await waitForLibraryJob(device,started);
+            const job=await waitForLibraryJob(device,started,true);
             if(selectedDevice()===device){
+                if(job.results)job.results.push(...excluded);
                 showLibraryOutcome(job);
-                $('host-library-file').value='';
+                input.value='';
             }
         }catch(error){if(selectedDevice()===device)status.textContent=error.message;}
         finally{pendingWrites--;uploadBusy=false;renderLibraryRole(state);}

@@ -244,21 +244,24 @@ class LocalPlayback:
             return dict(job)
         if self.library_operation_running():
             raise f.Failure('Wait for the current library operation before checking the helper.')
-        if not self.library_idle() and allow_playback is not True:
-            return {'phase':'confirm_playback'}
+        if allow_playback is not True:
+            playback = self.library_player_playback(device, provider)
+            if playback != 'idle':
+                return {'phase':'confirm_playback', 'playback':playback}
         signature = self.library_connection_signature(provider)
         job = {'phase':'running'}
         self.library_verification_jobs[device] = job
 
         def verify():
             try:
-                provider.library_inventory()
+                source = provider.library_inventory()
                 with self.lock:
                     if self.linked_player(device) is not provider or not provider.config.get('enabled'):
                         raise f.Failure('The connection changed. Check the library helper again.')
                     verified = self.meta('local_library_verified', {})
                     verified[device] = signature
                     self.set_meta('local_library_verified', verified)
+                    self.save_library_filenames(device, source)
             except (f.Failure, OSError) as error:
                 job.update(phase='failed', error=str(error))
             else:
@@ -284,8 +287,9 @@ class LocalPlayback:
     def library_signature(inventory):
         return {path:[item['size'], item['sha256']] for path, item in inventory['files'].items()}
 
-    def library_writes_running(self):
-        return (self.library_preview_job or {}).get('phase') == 'syncing'
+    def library_writes_running(self, device=None):
+        job = self.library_preview_job or {}
+        return job.get('phase') == 'syncing' and (not device or not job.get('upload') or job['device'] == device)
 
     def library_operation_running(self):
         return ((self.library_preview_job or {}).get('phase') in ('running', 'syncing') or
@@ -294,7 +298,38 @@ class LocalPlayback:
     def library_idle(self):
         return not (self.enabled or self.startup_pending or self.local_active or (self.now or {}).get('playing'))
 
+    def library_player_playback(self, device, provider):
+        if ((self.startup_pending or {}).get('device') == device
+                or (self.device == device and (self.enabled or self.local_active))):
+            return 'playing'
+        try:
+            spotify = self.api.call('/me/player')
+            spotify_device = (spotify.get('device') or {}).get('id')
+            if spotify.get('is_playing') and not spotify_device:
+                return 'unknown'
+            if spotify.get('is_playing') and spotify_device == device:
+                return 'playing'
+            mpd = provider.call('status').get('state')
+        except (f.Failure, OSError):
+            return 'unknown'
+        return 'idle' if mpd in ('stop','pause') else 'playing' if mpd == 'play' else 'unknown'
+
+    def require_upload_idle(self, device, provider):
+        playback = self.library_player_playback(device, provider)
+        if playback == 'playing':
+            raise f.Failure('Pause playback on the Parent before uploading.')
+        if playback != 'idle':
+            raise f.Failure('Could not confirm the Parent is idle. Check the player and retry.')
+
+    def save_library_filenames(self, device, inventory):
+        names = self.meta('local_library_filenames', {})
+        names[device] = {'local:'+hashlib.sha256(path.encode()).hexdigest():path.rsplit('/',1)[-1]
+                         for path in inventory['files']}
+        self.set_meta('local_library_filenames', names)
+
     def parent_library_edit(self, device, path, *, upload=None):
+        if upload is not None:
+            return self.parent_library_upload(device, [(path, 0, upload.seek(0, 2))], upload)
         from library_agent import safe_path
         try:
             safe_path(self.data, path)
@@ -314,23 +349,10 @@ class LocalPlayback:
             try:
                 current = provider.library_inventory()
                 expected = self.library_signature(current)
-                if upload is not None and path in expected:
-                    raise f.Failure('A file with that name already exists.')
-                if upload is None and path not in expected:
+                if path not in expected:
                     raise f.Failure('That file is no longer in the Parent library.')
-                incoming, removed = {}, []
                 with tempfile.TemporaryFile(dir=self.data, buffering=0) as payload:
-                    if upload is None:
-                        removed.append(path)
-                    else:
-                        checksum = hashlib.sha256()
-                        for block in iter(lambda: upload.read(1024*1024), b''):
-                            checksum.update(block)
-                        incoming[path] = [upload.tell(), checksum.hexdigest()]
-                        upload.seek(0)
-                    payload.write((json.dumps(dict(expected=expected, incoming=incoming, removed=removed))+'\n').encode())
-                    if upload is not None:
-                        shutil.copyfileobj(upload, payload, 1024*1024)
+                    payload.write((json.dumps(dict(expected=expected, incoming={}, removed=[path]))+'\n').encode())
                     if not self.library_idle() or provider.call('status').get('state') == 'play':
                         raise f.Failure('Stop Parent playback before managing its library.')
                     with self.lock:
@@ -343,12 +365,81 @@ class LocalPlayback:
                                                          warning=scan.get('loudness_error'))])
             except (f.Failure, OSError, subprocess.TimeoutExpired, ValueError, KeyError) as error:
                 job.update(phase='failed', error=str(error))
-            finally:
-                if upload is not None:
-                    upload.close()
 
         threading.Thread(target=edit, daemon=True).start()
         return {'phase':'syncing'}
+
+    def parent_library_upload(self, device, files, upload):
+        from library_agent import safe_path
+        provider = self.linked_player(device)
+        if self.meta('local_library_roles', {}).get(device) != 'parent' or not self.library_helper_verified(device):
+            raise f.Failure('Select the Parent and verify its library helper before uploading.')
+        if self.library_operation_running():
+            raise f.Failure('Wait for the current library operation to finish.')
+        job = {'device':device, 'phase':'syncing', 'upload':True, 'total':len(files), 'completed':0}
+        self.library_preview_job = job
+
+        def transfer():
+            results = []
+            warning = ''
+            try:
+                self.require_upload_idle(device, provider)
+                current = provider.library_inventory()
+                expected = self.library_signature(current)
+                for path, offset, length in files:
+                    row = {'name':path}
+                    results.append(row)
+                    try:
+                        safe_path(self.data, path)
+                        if path in expected:
+                            raise f.Failure('A file with that name already exists.')
+                        with tempfile.TemporaryFile(dir=self.data, buffering=0) as payload:
+                            digest = hashlib.sha256()
+                            upload.seek(offset)
+                            remaining = length
+                            while remaining:
+                                block = upload.read(min(remaining, 1024*1024))
+                                if not block:
+                                    raise f.Failure('The upload was interrupted.')
+                                digest.update(block)
+                                remaining -= len(block)
+                            incoming = {path:[length, digest.hexdigest()]}
+                            payload.write((json.dumps(dict(expected=expected, incoming=incoming, removed=[]))+'\n').encode())
+                            upload.seek(offset)
+                            remaining = length
+                            while remaining:
+                                block = upload.read(min(remaining, 1024*1024))
+                                if not block:
+                                    raise f.Failure('The upload was interrupted.')
+                                payload.write(block)
+                                remaining -= len(block)
+                            self.require_upload_idle(device, provider)
+                            with self.lock:
+                                self.set_player_index_scan(device, True)
+                            payload.seek(0)
+                            row.update(provider.apply_library_changes(payload))
+                            expected.update(incoming)
+                    except (f.Failure, OSError, subprocess.TimeoutExpired, ValueError) as error:
+                        row['error'] = str(error)
+                    finally:
+                        job['completed'] = len(results)
+                if any(row.get('added') for row in results):
+                    try:
+                        scan = self.scan_local(provider, start_analysis=False)
+                        with self.lock:
+                            self.save_library_filenames(device, {'files':expected})
+                    except (f.Failure, OSError) as error:
+                        warning = 'Files uploaded, but the index could not refresh. '+str(error)
+            except (f.Failure, OSError, ValueError, KeyError) as error:
+                job.update(phase='failed', error=str(error))
+            else:
+                job.update(phase='finished', results=results, warning=warning,
+                           remind_analysis=any(row.get('added') for row in results))
+            finally:
+                upload.close()
+
+        threading.Thread(target=transfer, daemon=True).start()
+        return dict(job)
 
     def force_library_sync(self, device, preview_id, allow_pending):
         job = self.library_preview_job or {}
@@ -460,6 +551,8 @@ class LocalPlayback:
         def run():
             try:
                 source = parent.library_inventory()
+                with self.lock:
+                    self.save_library_filenames(device, source)
                 missing = sorted(path for path, item in source['files'].items() if not item['measured'])
                 results = []
                 signatures = {}
@@ -516,7 +609,7 @@ class LocalPlayback:
     def local_bound(self):
         return bool(self.local_config.get('enabled') and self.device and self.local_config.get('device')==self.device)
 
-    def scan_local(self, provider=None):
+    def scan_local(self, provider=None, *, start_analysis=True):
         provider = provider or self.local
         device = provider.config.get('device')
         if not provider.config.get('enabled'):raise f.Failure('Enable and configure the local player first.')
@@ -533,24 +626,31 @@ class LocalPlayback:
         for song in songs:
             if not isinstance(song,dict) or not LOCAL.fullmatch(str(song.get('uri',''))):raise f.Failure('Invalid local track returned by player.')
             cleaned.append(dict(song,source='local',url='',art='/api/local-art/'+song['uri'][6:]))
-        verified_at = self.meta('local_library_index_verified_at', {})
-        if device:
-            verified_at[device] = time.time()
-        with self.db:
-            self.db.execute('DELETE FROM local_art')
-            self.art_errors.clear()
-            if provider is self.primary_local:
-                self.db.execute('DELETE FROM local_tracks')
-                self.db.executemany('INSERT INTO local_tracks VALUES(?,?)', [(s['uri'],json.dumps(s)) for s in cleaned])
-            else:
-                self.db.execute('DELETE FROM player_local_tracks WHERE device=?', (device,))
-                self.db.executemany('INSERT INTO player_local_tracks VALUES(?,?,?)',
-                                    [(device,s['uri'],json.dumps(s)) for s in cleaned])
-            self.db.execute('INSERT OR REPLACE INTO room_meta VALUES(?,?)',
-                            ('local_library_index_verified_at', json.dumps(verified_at)))
-        self.set_player_index_scan(device, False)
-        self.local_error=''
+        with self.lock:
+            verified_at = self.meta('local_library_index_verified_at', {})
+            if device:
+                verified_at[device] = time.time()
+            with self.db:
+                self.db.execute('DELETE FROM local_art')
+                self.art_errors.clear()
+                if provider is self.primary_local:
+                    self.db.execute('DELETE FROM local_tracks')
+                    self.db.executemany('INSERT INTO local_tracks VALUES(?,?)', [(s['uri'],json.dumps(s)) for s in cleaned])
+                else:
+                    self.db.execute('DELETE FROM player_local_tracks WHERE device=?', (device,))
+                    self.db.executemany('INSERT INTO player_local_tracks VALUES(?,?,?)',
+                                        [(device,s['uri'],json.dumps(s)) for s in cleaned])
+                self.db.execute('INSERT OR REPLACE INTO room_meta VALUES(?,?)',
+                                ('local_library_index_verified_at', json.dumps(verified_at)))
+            if isinstance(result.get('filenames'), dict):
+                names = self.meta('local_library_filenames', {})
+                names[device] = result['filenames']
+                self.set_meta('local_library_filenames', names)
+            self.set_player_index_scan(device, False)
+            self.local_error=''
         response={'count':len(cleaned)}
+        if not start_analysis:
+            return response
         try:
             if player_status.get('agent_version',0)<6:raise f.Failure('Update the Unicorn Player agent to v0.7.0 before cached analysis. No old copy job was started.')
             response['loudness']=provider.call('loudness_start',target=provider.config.get('loudness_target',-14))
@@ -671,7 +771,7 @@ class LocalPlayback:
         saved = self.meta('player_spotify_volume', {}).get(device, {})
         restored = self.meta('player_spotify_volume_boot', {})
         devices = None
-        if (not self.library_writes_running() and type(saved.get('volume')) is int
+        if (not self.library_writes_running(device) and type(saved.get('volume')) is int
                 and saved.get('applied_at', 0) < time.time() - uptime
                 and restored.get(device) != boot_id):
             try:
@@ -697,7 +797,7 @@ class LocalPlayback:
         def report(message, consumed=False):
             self.update_boot_status(device, boot_id, message, consumed)
 
-        if self.library_writes_running():
+        if self.library_writes_running(device):
             report('Power-on start is waiting for the library operation to finish.')
             return
         if self.meta('player_auto_start', {}).get(device, True) is not True:
@@ -879,7 +979,7 @@ class LocalPlayback:
             raise f.Failure('The player did not confirm the shutdown request.')
 
     def shutdown_standby_player(self, device):
-        if self.library_writes_running():
+        if self.library_writes_running(device):
             raise f.Failure('Wait for the local library operation before shutting down a player.')
         provider = self.linked_player(device)
         if not provider or not provider.config.get('enabled'):
@@ -935,6 +1035,8 @@ class LocalPlayback:
         return result
 
     def end_linked_session(self, device, status=None):
+        if self.library_writes_running(device):
+            raise f.Failure('Wait for the local library operation before shutting down this player.')
         if not device or device != self.device or self.end_session_device() != device or not self.local_bound():
             raise f.Failure('Select the active session’s linked Unicorn Player before ending it.')
         progress = self.meta('shutdown_progress', {})
@@ -951,7 +1053,7 @@ class LocalPlayback:
         return self.finish_session_end(device, progress, shutdown=True)
 
     def end_session(self, device, gathering=None, *, shutdown=None):
-        if self.library_writes_running():
+        if self.library_writes_running(device):
             raise f.Failure('Wait for the local library operation before ending the session.')
         if not device or device != self.end_session_device():
             raise f.Failure('Select the current session player before ending it.')
@@ -1147,7 +1249,11 @@ class LocalPlayback:
             roles = self.meta('local_library_roles', {})
             if not isinstance(device, str) or roles.get(device) != 'parent':
                 raise f.Failure('Select the Parent library first.')
+            names = self.meta('local_library_filenames', {}).get(device, {})
             tracks = [json.loads(row['metadata']) for row in self.indexed_tracks(device)]
+            for track in tracks:
+                track['filename'] = names.get(track['uri'])
+            tracks.sort(key=lambda track:((track['filename'] or track.get('name', '')).casefold(), track['uri']))
             players = [
                 {'device':key, 'name':self.player_display_name(key), 'role':role}
                 for key, role in roles.items() if role in ('parent','child')
@@ -1334,6 +1440,8 @@ class LocalPlayback:
             if not provider or not provider.config.get('enabled'):
                 raise f.Failure('Save a connection for this player first.')
             if route.endswith('-scan'):
+                if self.library_operation_running():
+                    raise f.Failure('Wait for the current library operation before scanning.')
                 return self.scan_local(provider)
             status = provider.call('status')
             if type(status.get('agent_version')) is int:

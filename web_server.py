@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import shutil
 import sqlite3
 import tempfile
 import threading
@@ -80,6 +81,7 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
         self.db.execute("UPDATE songs SET state='uncertain', detail='Server restarted during handoff; host reconciliation required' WHERE state='sending'")
         self.db.commit()
         self.lock = threading.RLock()
+        self.library_upload_receiving = threading.Lock()
         self.sessions, self.catalog = {}, {}
         self.limits = defaultdict(deque)
         self.now, self.error, self.updated = None, '', 0
@@ -638,8 +640,8 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
         return False
 
     def start_session(self, device, accepting, *, local_status=None, gathering_background=False, devices=None):
-        if self.library_writes_running():
-            raise f.Failure('Wait for the local library operation to finish before starting playback.')
+        if self.library_writes_running(device):
+            raise f.Failure('Wait for the local library operation to finish before starting playback on this player.')
         if self.startup_pending:
             raise f.Failure('Wait for the current startup check or stop it before starting another session.')
         if self.device and self.device != device and self.db.execute(
@@ -937,7 +939,7 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
                     'player_main_headline', 'player_background_shuffle', 'player_auto_start',
                     'player_shortcut_links', 'player_waiting_limits', 'player_blocklists',
                     'background_defaults', 'boot_start_status', 'shutdown_progress',
-                    'local_library_space', 'local_library_index_verified_at', 'additional_local_players',
+                    'local_library_space', 'local_library_index_verified_at', 'local_library_filenames', 'additional_local_players',
                     'player_spotify_volume', 'player_spotify_volume_boot', 'local_library_verified',
                     'playback_helpers_verified'):
             values = self.meta(key, {})
@@ -1157,7 +1159,7 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
             self.skip_request()
             self.request_playback_refresh()
         elif route in ('/api/host/pause', '/api/host/resume'):
-            if route.endswith('/resume') and self.library_writes_running():
+            if route.endswith('/resume') and self.library_writes_running(self.device):
                 raise f.Failure('Wait for the local library operation before resuming playback.')
             self.mark_manual_playback_stop()
             self.playback_control(resume=route.endswith('/resume'))
@@ -1325,13 +1327,15 @@ def handler(app):
                         if parsed.path == '/api/host/local-library-upload':
                             if not session['host']:
                                 raise PermissionError('Host access required.')
+                            params = parse_qs(parsed.query)
+                            batch = params.get('batch') == ['1']
                             if self.headers.get('Content-Type') != 'application/octet-stream':
                                 raise ValueError('Audio file required.')
                             length = int(self.headers.get('Content-Length', 0))
-                            if not 0 < length <= 256 * 1024 * 1024:
-                                raise f.Failure('Upload one audio file up to 256 MiB.')
+                            maximum = 1024**3 + 65536 if batch else 256*1024**2
+                            if not 0 < length <= maximum:
+                                raise f.Failure('Upload up to 1 GiB per batch or 256 MiB per individual file.')
                             app.limit(('library-upload', self.client_address[0]), 12)
-                            params = parse_qs(parsed.query)
                         else:
                             if self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
                                 raise ValueError('JSON required.')
@@ -1421,27 +1425,58 @@ def handler(app):
                     if not post or parsed.path != '/api/host/local-library-upload':
                         self.respond(200, payload, cookie=sid)
                         return
-                self.connection.settimeout(30)
-                with tempfile.TemporaryFile(dir=app.data) as received:
-                    remaining = length
-                    while remaining:
-                        block = self.rfile.read(min(remaining, 1024 * 1024))
-                        if not block:
-                            raise f.Failure('The upload was interrupted.')
-                        received.write(block)
-                        remaining -= len(block)
-                    received.flush()
-                    received.seek(0)
-                    upload = os.fdopen(os.dup(received.fileno()), 'rb')
-                    try:
-                        with app.lock:
-                            if not app.sessions.get(sid, {}).get('host'):
-                                raise PermissionError('Host access required.')
-                            payload = app.parent_library_edit(params.get('device', [''])[0],
-                                                              params.get('path', [''])[0], upload=upload)
-                    except Exception:
-                        upload.close()
-                        raise
+                if not app.library_upload_receiving.acquire(blocking=False):
+                    raise f.Failure('Wait for the current upload to finish.')
+                try:
+                    self.connection.settimeout(30)
+                    with tempfile.TemporaryFile(dir=app.data) as received:
+                        remaining = length
+                        if batch:
+                            manifest = self.rfile.readline(min(length,65537))
+                            if not manifest.endswith(b'\n') or len(manifest) > 65536:
+                                raise f.Failure('The upload file list is invalid or too large.')
+                            remaining -= len(manifest)
+                            files = []
+                            offset = 0
+                            headers = json.loads(manifest)
+                            if not isinstance(headers,list) or not 1 <= len(headers) <= 64:
+                                raise f.Failure('Choose 1 to 64 files per upload.')
+                            for item in headers:
+                                if not isinstance(item,dict):
+                                    raise f.Failure('The upload file list is invalid.')
+                                name, size = item.get('name'), item.get('size')
+                                if (not isinstance(name,str) or not name or '/' in name or '\\' in name
+                                        or len(name.encode()) > 255 or type(size) is not int or not 0 < size <= 256*1024**2):
+                                    raise f.Failure('Each upload needs a filename and a size up to 256 MiB.')
+                                files.append((name, offset, size))
+                                offset += size
+                            if offset != remaining or offset > 1024**3:
+                                raise f.Failure('The upload size does not match the batch or exceeds 1 GiB.')
+                        if remaining > shutil.disk_usage(app.data).free:
+                            raise f.Failure('The Docker data volume does not have enough space for this upload.')
+                        while remaining:
+                            block = self.rfile.read(min(remaining, 1024 * 1024))
+                            if not block:
+                                raise f.Failure('The upload was interrupted.')
+                            received.write(block)
+                            remaining -= len(block)
+                        received.flush()
+                        received.seek(0)
+                        upload = os.fdopen(os.dup(received.fileno()), 'rb')
+                        try:
+                            with app.lock:
+                                if not app.sessions.get(sid, {}).get('host'):
+                                    raise PermissionError('Host access required.')
+                                device = params.get('device', [''])[0]
+                                if batch:
+                                    payload = app.parent_library_upload(device, files, upload)
+                                else:
+                                    payload = app.parent_library_edit(device, params.get('path', [''])[0], upload=upload)
+                        except Exception:
+                            upload.close()
+                            raise
+                finally:
+                    app.library_upload_receiving.release()
                 self.respond(200, payload, cookie=sid)
             except PermissionError as error:
                 self.respond(403, {'error': str(error)})

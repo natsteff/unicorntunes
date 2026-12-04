@@ -150,7 +150,10 @@ def execute(mpd,request):
         entry=loudness.measurement(root,state,song)
         return {'ready':bool(entry),'plan':loudness.playback_plan(entry,request.get('target',-14),request.get('reference',100)) if entry else None}
     if action=='scan':return {'job':dict(mpd.command('update')).get('updating_db')}
-    if action=='library':return {'items':[{k:v for k,v in s.items() if k!='_file'} for s in library(mpd)]}
+    if action=='library':
+        songs = library(mpd)
+        return {'items':[{k:v for k,v in song.items() if k!='_file'} for song in songs],
+                'filenames':{song['uri']:PurePosixPath(song['_file']).name for song in songs}}
     if action=='status':
         status=dict(mpd.command('status'));current=dict(mpd.command('currentsong'))
         normalized=re.fullmatch(r'__unicorntunes_normalized/([a-f0-9]{64})\.flac',current.get('file',''))

@@ -151,18 +151,24 @@ class WebTests(unittest.TestCase):
                 captured.append((device, path, upload.read()))
             return {'phase':'syncing'}
 
+        def batch(device, items, upload):
+            with upload:
+                captured.append((device, items, upload.read()))
+            return {'phase':'syncing'}
+
         self.app.parent_library_edit = edit
+        self.app.parent_library_upload = batch
         server = w.make_server(self.app, port=0)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         origin = 'http://127.0.0.1:'+str(server.server_port)
 
-        def upload(sid, csrf):
+        def upload(sid, csrf, query='device=garage&path=Test.mp3', content=b'audio bytes'):
             conn = http.client.HTTPConnection('127.0.0.1', server.server_port, timeout=3)
             try:
-                conn.request('POST', '/api/host/local-library-upload?device=garage&path=Test.mp3',
-                             b'audio bytes', headers={'Origin':origin, 'Cookie':'ft_session='+sid,
+                conn.request('POST', '/api/host/local-library-upload?'+query,
+                             content, headers={'Origin':origin, 'Cookie':'ft_session='+sid,
                              'X-FoxTunes-CSRF':csrf, 'Content-Type':'application/octet-stream'})
                 response = conn.getresponse()
                 response.read()
@@ -175,6 +181,10 @@ class WebTests(unittest.TestCase):
         self.assertFalse(captured)
         self.assertEqual(upload(host, self.app.sessions[host]['csrf']), 200)
         self.assertEqual(captured, [('garage','Test.mp3',b'audio bytes')])
+        manifest = b'[{"name":"One.mp3","size":3},{"name":"Two.mp3","size":4}]\n'
+        self.assertEqual(upload(host, self.app.sessions[host]['csrf'], 'device=garage&batch=1', manifest+b'one'), 409)
+        self.assertEqual(upload(host, self.app.sessions[host]['csrf'], 'device=garage&batch=1', manifest+b'onetwoo'), 200)
+        self.assertEqual(captured[-1], ('garage',[('One.mp3',0,3),('Two.mp3',3,4)],b'onetwoo'))
 
     def test_shutdown_shortcut_http_scope_status_and_revocation(self):
         self.app.public_url = 'https://foxtunes.example'
