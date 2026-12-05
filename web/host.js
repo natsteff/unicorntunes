@@ -560,6 +560,7 @@ function initializeHostDesk() {
     let profilesShown='', profileId='', profileBackgroundName='', readProfileRules, readProfileVisibility, readProfileTimeline, profileOpenControl;
     gatheringChoice.onchange=()=>renderHostDesk(state,settingsDirty);
     function closeProfile(){
+        window.speechSynthesis?.cancel();
         profileEditor.hidden=true;
         profileOpenControl?.focus();
     }
@@ -577,17 +578,19 @@ function initializeHostDesk() {
         for(const [id,profile] of Object.entries(profiles).sort((a,b)=>a[1].name.localeCompare(b[1].name))){
             gatheringChoice.add(new Option(profile.name,id));
             const row=el('div',undefined,'buttons');
-            const edit=el('button','Edit','secondary'), remove=el('button','Delete','secondary');
+            const edit=el('button','Edit','secondary'), clone=el('button','Clone','secondary'), remove=el('button','Delete','secondary');
             edit.setAttribute('aria-label','Edit '+profile.name);
+            clone.setAttribute('aria-label','Clone '+profile.name);
             remove.setAttribute('aria-label','Delete '+profile.name);
             edit.onclick=()=>openProfile(id);
+            clone.onclick=()=>openProfile(id,true);
             remove.onclick=protectedAction(async()=>{
                 if(!confirm('Delete “'+profile.name+'” from saved profiles? The current gathering and play history are kept.'))return;
                 remove.disabled=true;
                 try{await api('/api/host/gathering-profile',{id,remove:true});await refresh();}
                 finally{remove.disabled=false;}
             });
-            row.append(el('strong',profile.name),edit,remove);
+            row.append(el('strong',profile.name),edit,clone,remove);
             list.append(row);
         }
         if(active)gatheringChoice.add(new Option('Continue current gathering','continue-current'));
@@ -604,6 +607,125 @@ function initializeHostDesk() {
         return name?'Selected '+typeName+' Name: '+name:'Spotify '+type+' link selected.';
     }
 
+    function timelineTrackControls(seed){
+        const wrapper=el('div',undefined,'profile-timeline-media');
+        const form=el('div',undefined,'buttons');
+        const input=el('input');
+        input.type='search';
+        input.setAttribute('aria-label','Find a Spotify track or local file');
+        input.placeholder='Find a track or local file';
+        const find=el('button','Find track','secondary');
+        const test=el('button','Queue track for playback test','secondary');
+        find.type=test.type='button';
+        const results=el('div',undefined,'profile-timeline-results');
+        const selection=el('p');
+        const status=el('p',undefined,'muted');
+        status.setAttribute('role','status');
+        let uri=seed.track_uri||'', title=seed.track_title||'';
+        function displaySelection(){
+            selection.textContent=uri?'Selected: '+(title||uri):'Choose a Spotify track or a local file from the session player.';
+            test.disabled=!uri;
+        }
+        displaySelection();
+        find.onclick=async()=>{
+            const q=input.value.trim();
+            if(!q){status.textContent='Enter a track or artist name.';return;}
+            find.disabled=true;
+            results.replaceChildren();
+            status.textContent='Searching…';
+            try{
+                const data=await api('/api/search?'+new URLSearchParams({q,source:'all',limit:'10'}));
+                for(const song of data.items){
+                    const text=[song.name,song.artists,song.source==='local'?'Local file':'Spotify'].filter(Boolean).join(' · ');
+                    const button=el('button',text,'secondary');
+                    button.type='button';
+                    button.onclick=()=>{
+                        uri=song.uri;
+                        title=text.slice(0,200);
+                        displaySelection();
+                        test.focus();
+                        results.replaceChildren();
+                        status.textContent='';
+                    };
+                    results.append(button);
+                }
+                status.textContent=data.warning||(!data.items.length?'No matching tracks.':data.more?'Refine the search to see more matches.':'');
+            }catch(error){status.textContent=error.message;}
+            finally{find.disabled=false;}
+        };
+        input.onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();find.click();}};
+        test.onclick=async()=>{
+            const device=state.device;
+            const gathering=state.gathering;
+            const player=state.player_names?.[device]||'the session player';
+            if(!state.enabled||!device){status.textContent='Start a session in Playback first.';return;}
+            if(!confirm('Queue '+(title||uri)+' for playback on '+player+'? This adds a regular request to the live queue.'))return;
+            test.disabled=true;
+            try{
+                const payload={uri,device,gathering};
+                let result=await api('/api/host/timeline-test-request',payload);
+                while(result.confirmation){
+                    if(!confirm('The waiting request limit has been reached. Add this test track anyway?'))return;
+                    result=await api('/api/host/timeline-test-request',{...payload,approved_limit:result.confirmation});
+                }
+                status.textContent='Test track queued. Check Playback for its turn.';
+                await refresh();
+            }catch(error){status.textContent=error.message;}
+            finally{test.disabled=false;}
+        };
+        form.append(input,find);
+        wrapper.append(selection,form,results,test,status);
+        return {wrapper,read:()=>({track_uri:uri,track_title:title})};
+    }
+
+    function timelineSpeechControls(seed){
+        const wrapper=el('div',undefined,'profile-timeline-media');
+        const textLabel=el('label','Announcement text');
+        const text=el('textarea');
+        text.maxLength=500;
+        text.value=seed.announcement||'';
+        textLabel.append(text);
+        const voiceLabel=el('label');
+        const voice=el('select');
+        voice.setAttribute('aria-label','Preview voice');
+        voiceLabel.append(document.createTextNode('Preview voice'),voice);
+        const preview=el('button','Preview voice','secondary');
+        const stop=el('button','Stop preview','secondary');
+        preview.type=stop.type='button';
+        const status=el('p','Preview plays on this device. Available voices depend on your browser and device.','muted');
+        status.setAttribute('role','status');
+        const speech=window.speechSynthesis;
+        function refreshVoices(){
+            const selected=voice.value;
+            voice.replaceChildren(new Option('Device default',''));
+            for(const item of speech?.getVoices()||[])voice.add(new Option(item.name+' · '+item.lang,item.voiceURI));
+            if([...voice.options].some(option=>option.value===selected))voice.value=selected;
+        }
+        refreshVoices();
+        voice.onfocus=refreshVoices;
+        preview.disabled=!speech||!window.SpeechSynthesisUtterance;
+        if(preview.disabled)status.textContent='Voice preview is unavailable in this browser.';
+        preview.onclick=()=>{
+            if(!text.value.trim()){text.focus();return;}
+            speech.cancel();
+            const sample=new SpeechSynthesisUtterance(text.value.trim());
+            const selected=speech.getVoices().find(item=>item.voiceURI===voice.value);
+            if(selected)sample.voice=selected;
+            sample.onend=()=>{status.textContent='Voice preview finished.';};
+            sample.onerror=event=>{
+                if(!['canceled','interrupted'].includes(event.error))status.textContent='This voice could not play. Try another device voice.';
+            };
+            status.textContent='Playing preview on this device…';
+            speech.speak(sample);
+        };
+        stop.disabled=preview.disabled;
+        stop.onclick=()=>{speech.cancel();status.textContent='Preview stopped.';};
+        const buttons=el('div',undefined,'buttons');
+        buttons.append(voiceLabel,preview,stop);
+        wrapper.append(textLabel,buttons,status);
+        return {wrapper,read:()=>({announcement:text.value})};
+    }
+
     function timelineEditor(fields,saved){
         const section=el('fieldset',undefined,'profile-background profile-timeline');
         const toggleLabel=el('label',undefined,'host-inline-toggle');
@@ -618,7 +740,8 @@ function initializeHostDesk() {
         const rows=[];
         let nextEntryId=0;
         const actionTypes={open_requests:'Open guest requests',close_requests:'Close guest requests',
-                           pause_playback:'Pause playback',resume_playback:'Resume playback'};
+                           pause_playback:'Pause playback',resume_playback:'Resume playback',
+                           play_track:'Play designated track',speak_announcement:'Text-to-speech announcement'};
         function updateOrder(){
             for(const [index,row] of rows.entries()){
                 row.heading.textContent='Action '+(index+1);
@@ -658,7 +781,18 @@ function initializeHostDesk() {
             const down=el('button','Move down','secondary');
             const remove=el('button','Remove','secondary');
             up.type=down.type=remove.type='button';
-            const item={row,heading,up,down,read:()=>({time:time.value,action:action.value,name:name.value,description:description.value})};
+            const trackMedia=timelineTrackControls(entry);
+            const speechMedia=timelineSpeechControls(entry);
+            action.onchange=()=>{
+                trackMedia.wrapper.hidden=action.value!=='play_track';
+                speechMedia.wrapper.hidden=action.value!=='speak_announcement';
+                if(speechMedia.wrapper.hidden)window.speechSynthesis?.cancel();
+            };
+            action.onchange();
+            const item={row,heading,up,down,read:()=>({
+                time:time.value,action:action.value,name:name.value,description:description.value,
+                ...(action.value==='play_track'?trackMedia.read():action.value==='speak_announcement'?speechMedia.read():{})
+            })};
             function move(offset){
                 const index=rows.indexOf(item);
                 const neighbor=rows[index+offset];
@@ -671,13 +805,14 @@ function initializeHostDesk() {
             up.onclick=()=>move(-1);
             down.onclick=()=>move(1);
             remove.onclick=()=>{
+                if(action.value==='speak_announcement')window.speechSynthesis?.cancel();
                 rows.splice(rows.indexOf(item),1);
                 row.remove();
                 updateOrder();
                 add.focus();
             };
             buttons.append(up,down,remove);
-            row.append(heading,inputs,buttons);
+            row.append(heading,inputs,trackMedia.wrapper,speechMedia.wrapper,buttons);
             rows.push(item);
             list.append(row);
             updateOrder();
@@ -685,7 +820,10 @@ function initializeHostDesk() {
         }
         for(const entry of saved?.entries||[])appendAction(entry);
         add.onclick=()=>appendAction().focus();
-        enabled.onchange=()=>{editor.hidden=!enabled.checked;};
+        enabled.onchange=()=>{
+            editor.hidden=!enabled.checked;
+            if(editor.hidden)window.speechSynthesis?.cancel();
+        };
         enabled.onchange();
         editor.append(el('p','Entries are saved as a draft. Leave the time blank for a manual action. Automatic execution is planned for a later update.','muted'),list,add);
         section.append(el('legend','Timeline'),toggleLabel,editor);
@@ -693,14 +831,14 @@ function initializeHostDesk() {
         return ()=>({enabled:enabled.checked,entries:rows.map(row=>row.read())});
     }
 
-    function openProfile(id=''){
+    function openProfile(id='',clone=false){
         const profile=state.gathering_profiles?.[id];
         profileOpenControl=document.activeElement;
-        profileId=id;
+        profileId=clone?'':id;
         profileBackgroundName=profile?.background_name||'';
         const fields=$('host-profile-fields');
         fields.replaceChildren();
-        const name=field(fields,'Profile name','host-profile-name','text',profile?.name||'');
+        const name=field(fields,'Profile name','host-profile-name','text',clone?'':profile?.name||'');
         name.required=true;
         name.maxLength=100;
         const background=el('fieldset',undefined,'profile-background');
@@ -740,7 +878,7 @@ function initializeHostDesk() {
         };
         describeBackground();
         fields.append(background);
-        readProfileRules=gatheringRuleFields(fields,'profile-',profile?.rules||state.room);
+        readProfileRules=gatheringRuleFields(fields,'profile-',profile?.rules||{...state.room,theme:''});
         const guestTools=el('fieldset',undefined,'config-wide profile-background');
         guestTools.append(el('legend','Guest Page controls'));
         const toggles=el('div',undefined,'buttons');
@@ -767,7 +905,7 @@ function initializeHostDesk() {
         guestTools.append(toggles,visibilityButtons);
         fields.append(guestTools);
         readProfileTimeline=timelineEditor(fields,profile?.timeline);
-        $('host-profile-title').textContent=profile?'Edit gathering profile':'New gathering profile';
+        $('host-profile-title').textContent=clone?'Clone gathering profile':profile?'Edit gathering profile':'New gathering profile';
         $('host-profile-status').textContent='';
         profileEditor.hidden=false;
         name.focus();

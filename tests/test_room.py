@@ -141,6 +141,56 @@ class RoomTests(unittest.TestCase):
         self.app.action(self.host, save, profile_body)
         self.assertEqual(timeline(), disabled)
 
+    def test_new_gathering_has_blank_theme_and_clone_preserves_settings(self):
+        save, begin = '/api/host/gathering-profile', '/api/host/gathering'
+        original = self.app.action(self.host, save, {'name':'Game Day', 'rules':{'theme':'Kickoff'},
+                                                    'guest_controls':{'search':False}})['id']
+        self.app.action(self.host, begin, {'profile':original})
+        fresh = self.app.action(self.host, save, {'name':'New profile'})['id']
+        profiles = self.app.room_state(self.host)['gathering_profiles']
+        self.assertEqual(profiles[fresh]['rules']['theme'], '')
+        clone = self.app.action(self.host, save, dict(profiles[original], name='Game Day copy'))['id']
+        self.app.action(self.host, save, {'id':clone, 'name':'Game Day copy', 'rules':{'theme':'Postgame'}})
+        profiles = self.app.room_state(self.host)['gathering_profiles']
+        self.assertNotEqual(original, clone)
+        self.assertFalse(profiles[clone]['guest_controls']['search'])
+        self.assertEqual(profiles[original]['rules']['theme'], 'Kickoff')
+        self.assertEqual(self.app.meta('active_gathering_profile')['rules']['theme'], 'Kickoff')
+        self.app.action(self.host, begin, {'profile':fresh})
+        self.assertEqual(self.app.gathering_rules()['theme'], '')
+
+    def test_media_timeline_drafts_and_host_test_request_target(self):
+        def entry(action, **options):
+            return dict(action=action, time='', name='', description='', **options)
+
+        save = '/api/host/gathering-profile'
+        entries = [entry('play_track', track_uri=A, track_title='Spotify track'),
+                   entry('play_track', track_uri='local:'+'a'*64),
+                   entry('speak_announcement', announcement='Welcome to Garage.')]
+        draft = dict(enabled=True, entries=entries)
+        profile = self.app.action(self.host, save, {'name':'Soundcheck', 'timeline':draft})['id']
+        saved = self.app.meta('gathering_profiles')[profile]['timeline']['entries']
+        self.assertEqual(saved[0]['track_uri'], A)
+        self.assertEqual(saved[1]['track_uri'], 'local:'+'a'*64)
+        self.assertEqual(saved[2]['announcement'], 'Welcome to Garage.')
+        with self.assertRaises(f.Failure):
+            self.app.action(self.host, save, {'name':'Bad cue', 'timeline':dict(draft, entries=[
+                entry('play_track', track_uri='https://example.invalid/audio')])})
+        with self.assertRaises(f.Failure):
+            self.app.action(self.host, save, {'name':'Empty cue', 'timeline':dict(draft, entries=[
+                entry('speak_announcement', announcement=' ')])})
+
+        test_request = '/api/host/timeline-test-request'
+        self.app.device, self.app.enabled = 'speaker', True
+        payload = dict(uri=A, device='speaker', gathering=self.app.meta('gathering'))
+        with self.assertRaises(PermissionError):
+            self.app.action(self.sids[1], test_request, payload)
+        with self.assertRaises(f.Failure):
+            self.app.action(self.host, test_request, dict(payload, device='other'))
+        self.assertFalse(self.app.queue(self.host))
+        self.assertEqual(self.app.action(self.host, test_request, payload), {'ok':True})
+        self.assertEqual(self.app.queue(self.host)[0]['uri'], A)
+
     def test_start_session_applies_optional_profile_and_everyday_keeps_requests(self):
         profile = self.app.action(self.host, '/api/host/gathering-profile',
                                   {'name': 'Girls Night', 'rules': {'theme': 'Dance'}})['id']

@@ -1080,6 +1080,20 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
             return self.diagnostic_report()
         if route == '/api/host/account':
             return self.account_info()
+        if route == '/api/host/timeline-test-request':
+            if (not self.device or body.get('device') != self.device
+                    or body.get('gathering') != self.meta('gathering') or not self.enabled or self.startup_pending):
+                raise f.Failure('Start the intended session player in Playback before queuing a test track.')
+            self.limit(('submit', sid), 60)
+            uri = body.get('uri')
+            if not isinstance(uri, str):
+                raise f.Failure('Select a test track first.')
+            if f.TRACK.fullmatch(uri) and uri not in self.catalog:
+                item = self.api.call('/tracks/' + uri.rsplit(':', 1)[-1])
+                if item.get('uri') != uri:
+                    raise f.Failure('Spotify could not confirm this track. Search for it again.')
+                self.catalog[uri] = track(item)
+            return self.submit(sid, uri, body.get('approved_limit')) or {'ok': True}
         handled = self.local_action(sid, route, body)
         if handled is not None:
             return handled

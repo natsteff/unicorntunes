@@ -15,10 +15,13 @@ import foxtunes as f
 from request_history import RequestHistory
 
 SHY = '<Shy guy - name not provided>'
-TIMELINE_ACTIONS = {'open_requests', 'close_requests', 'pause_playback', 'resume_playback'}
+TIMELINE_ACTIONS = {'open_requests', 'close_requests', 'pause_playback', 'resume_playback',
+                    'play_track', 'speak_announcement'}
 
 
 def timeline_settings(value):
+    from local_player import LOCAL
+
     if not isinstance(value, dict) or type(value.get('enabled')) is not bool:
         raise f.Failure('Choose whether to enable the Timeline.')
     entries = value.get('entries')
@@ -36,7 +39,20 @@ def timeline_settings(value):
             raise f.Failure(f'Choose a valid Timeline action for entry {number}.')
         if not isinstance(name, str) or len(name) > 100 or not isinstance(description, str) or len(description) > 300:
             raise f.Failure(f'Check the name and description for Timeline action {number}.')
-        saved.append(dict(time=when, action=action, name=name.strip(), description=description.strip()))
+        settings = dict(time=when, action=action, name=name.strip(), description=description.strip())
+        if action == 'play_track':
+            uri, title = entry.get('track_uri'), entry.get('track_title', '')
+            if not isinstance(uri, str) or not (f.TRACK.fullmatch(uri) or LOCAL.fullmatch(uri)):
+                raise f.Failure(f'Select a Spotify track or local file for Timeline action {number}.')
+            if not isinstance(title, str) or len(title) > 200:
+                raise f.Failure(f'Check the track title for Timeline action {number}.')
+            settings.update(track_uri=uri, track_title=title.strip())
+        elif action == 'speak_announcement':
+            announcement = entry.get('announcement')
+            if not isinstance(announcement, str) or not announcement.strip() or len(announcement) > 500:
+                raise f.Failure(f'Enter announcement text of up to 500 characters for Timeline action {number}.')
+            settings['announcement'] = announcement.strip()
+        saved.append(settings)
     return dict(enabled=value['enabled'], entries=saved)
 
 
@@ -290,7 +306,8 @@ class RoomFeatures(RequestHistory):
             identifier = identifier or secrets.token_hex(12)
             profiles[identifier] = {
                 'name': name, 'uri': uri, 'background_name': background_name,
-                'rules': dict(previous.get('rules', self.gathering_rules()), **rule_settings(supplied, GATHERING_RULES)),
+                'rules': dict(previous.get('rules', dict(self.gathering_rules(), theme='')),
+                              **rule_settings(supplied, GATHERING_RULES)),
                 'guest_controls': {key: visibility.get(key, True) for key in GUEST_CONTROLS},
                 'timeline': timeline,
             }
