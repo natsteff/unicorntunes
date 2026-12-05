@@ -147,6 +147,7 @@ class LocalPlayback:
         self.artist_catalog_cache = {}
         self.library_preview_job = None
         self.library_verification_jobs = {}
+        self.library_filename_jobs = {}
 
     def linked_player(self, device):
         if device and self.primary_local_config.get('device') == device:
@@ -293,7 +294,8 @@ class LocalPlayback:
 
     def library_operation_running(self):
         return ((self.library_preview_job or {}).get('phase') in ('running', 'syncing') or
-                any(job['phase'] == 'running' for job in self.library_verification_jobs.values()))
+                any(job['phase'] == 'running' for jobs in (self.library_verification_jobs, self.library_filename_jobs)
+                    for job in jobs.values()))
 
     def library_idle(self):
         return not (self.enabled or self.startup_pending or self.local_active or (self.now or {}).get('playing'))
@@ -326,6 +328,42 @@ class LocalPlayback:
         names[device] = {'local:'+hashlib.sha256(path.encode()).hexdigest():path.rsplit('/',1)[-1]
                          for path in inventory['files']}
         self.set_meta('local_library_filenames', names)
+
+    def resolve_library_filenames(self, device, provider):
+        job = self.library_filename_jobs.get(device, {})
+        if job.get('phase') == 'running':
+            return {'phase':'running'}
+        if not provider or not provider.config.get('enabled'):
+            return {'phase':'unavailable', 'error':'Filename metadata is unavailable until the Parent reconnects.'}
+        if self.library_operation_running():
+            return {'phase':'unavailable', 'error':'A library operation is active. Refresh indexed music when it finishes.'}
+        job = {'phase':'running'}
+        self.library_filename_jobs[device] = job
+
+        def read():
+            try:
+                response = provider.call('library')
+                filenames = response.get('filenames')
+                if not isinstance(filenames, dict):
+                    if not self.library_helper_verified(device) or self.library_player_playback(device, provider) != 'idle':
+                        raise f.Failure('Filename metadata is unavailable. Update the playback helper, or verify the library helper and refresh while the Parent is idle.')
+                    inventory = provider.library_inventory()
+                with self.lock:
+                    if self.linked_player(device) is not provider:
+                        raise f.Failure('The player connection changed. Refresh indexed music.')
+                    if isinstance(filenames, dict):
+                        saved = self.meta('local_library_filenames', {})
+                        saved[device] = filenames
+                        self.set_meta('local_library_filenames', saved)
+                    else:
+                        self.save_library_filenames(device, inventory)
+            except (f.Failure, OSError, ValueError, KeyError) as error:
+                job.update(error=str(error), phase='unavailable')
+            else:
+                job.update(phase='ready')
+
+        threading.Thread(target=read, daemon=True).start()
+        return {'phase':'running'}
 
     def parent_library_edit(self, device, path, *, upload=None):
         if upload is not None:
@@ -424,6 +462,7 @@ class LocalPlayback:
                     finally:
                         job['completed'] = len(results)
                 if any(row.get('added') for row in results):
+                    job['refreshing_index'] = True
                     try:
                         scan = self.scan_local(provider, start_analysis=False)
                         with self.lock:
@@ -1253,13 +1292,18 @@ class LocalPlayback:
             tracks = [json.loads(row['metadata']) for row in self.indexed_tracks(device)]
             for track in tracks:
                 track['filename'] = names.get(track['uri'])
-            tracks.sort(key=lambda track:((track['filename'] or track.get('name', '')).casefold(), track['uri']))
+            tracks.sort(key=lambda track:(not track['filename'], (track['filename'] or '').casefold(), track['uri']))
             players = [
                 {'device':key, 'name':self.player_display_name(key), 'role':role}
                 for key, role in roles.items() if role in ('parent','child')
             ]
             provider = self.linked_player(device)
+            filename_job = {}
+            if any(not track['filename'] for track in tracks):
+                filename_job = (self.resolve_library_filenames(device, provider) if body.get('resolve_filenames') is True
+                                else self.library_filename_jobs.get(device, {}))
             return {'tracks':tracks, 'players':players,
+                    'filename_job':dict(filename_job),
                     'index_verified_at':self.meta('local_library_index_verified_at', {}).get(device),
                     'index_needs_scan':not provider or self.player_index_needs_scan(provider),
                     'space':self.meta('local_library_space', {})}

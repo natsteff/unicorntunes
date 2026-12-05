@@ -140,6 +140,13 @@ function initializeHostDesk() {
               <p id="host-end-help">Clear remaining requests and reset the gathering.</p>
               <label id="host-end-shutdown-choice" class="host-checkbox" hidden><input id="host-end-shutdown" type="checkbox" checked> Shut down player after ending session</label>
             </div></div><p id="host-end-status" class="host-shutdown-callout" role="status"></p><button id="host-end-dismiss" type="button" class="secondary" hidden>Dismiss shutdown notice</button>
+            <div class="buttons host-guest-tools" aria-label="Host browsing shortcuts">
+              <button type="button" class="secondary" data-host-guest-tool="search">Search</button>
+              <button type="button" class="secondary" data-host-guest-tool="favorites">House Favorites</button>
+              <button type="button" class="secondary" data-host-guest-tool="playlists">Playlists</button>
+              <button type="button" class="secondary" data-host-guest-tool="local">Browse Local Files</button>
+              <button type="button" class="secondary" data-host-guest-tool="stats">Room stats</button>
+            </div>
           </div>
         </div>
         <p id="host-background-status" role="status"></p>
@@ -199,11 +206,13 @@ function initializeHostDesk() {
           </form>
           <section id="host-library-manager" hidden aria-labelledby="host-library-manager-title">
             <h5 id="host-library-manager-title">Local Music Manager</h5>
-            <button id="host-library-read" type="button" class="secondary">View library and drive space</button>
+            <button id="host-library-read" type="button" class="secondary">Check drive space</button>
             <p id="host-library-status" role="status"></p>
             <ul id="host-library-players"></ul>
-            <details><summary>Indexed music</summary><ul id="host-library-tracks"></ul>
-              <button id="host-library-refresh-filenames" type="button" class="secondary" hidden>Read missing filenames</button>
+            <details><summary>Indexed music</summary>
+              <button id="host-library-refresh-index" type="button" class="secondary">Refresh indexed music</button>
+              <p id="host-library-index-status" class="muted" role="status"></p>
+              <ul id="host-library-tracks"></ul>
             </details>
             <div class="host-library-actions">
               <button id="host-library-preview" type="button" class="secondary">Preview sync</button>
@@ -368,8 +377,12 @@ function initializeHostDesk() {
     $('host-library-browse').onclick=()=>{
         select('playback');
         $('browse-local').click();
-        $('guest-search-section').scrollIntoView({block:'start'});
     };
+    const guestToolButtons={search:'guest-search-jump',favorites:'open-favorites',playlists:'open-playlists',
+                            local:'browse-local',stats:'open-stats'};
+    controls.querySelectorAll('[data-host-guest-tool]').forEach(button=>{
+        button.onclick=()=>$(guestToolButtons[button.dataset.hostGuestTool]).click();
+    });
     $('host-loudness-link').onclick=()=>$('host-loudness-slot').closest('details').open=true;
     controls.querySelectorAll('[data-host-volume]').forEach(button=>{
         button.onclick=()=>{
@@ -531,7 +544,7 @@ function initializeHostDesk() {
     $('host-diagnostics-download').onclick=async()=>{const b=$('host-diagnostics-download');b.disabled=true;try{const report=await api('/api/host/diagnostics',{});const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='unicorntunes-diagnostics.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);$('host-diagnostics-status').textContent='Report downloaded. It contains recent diagnostic events; review before sharing.';}catch(error){$('host-diagnostics-status').textContent='Unable to download diagnostics. Sign in and try again.';}finally{b.disabled=false;}};
     const gatheringChoice=$('host-gathering-choice');
     const profileEditor=$('host-profile-editor');
-    let profilesShown='', profileId='', profileBackgroundName='', readProfileRules, profileOpenControl;
+    let profilesShown='', profileId='', profileBackgroundName='', readProfileRules, readProfileVisibility, profileOpenControl;
     gatheringChoice.onchange=()=>renderHostDesk(state,settingsDirty);
     function closeProfile(){
         profileEditor.hidden=true;
@@ -626,6 +639,31 @@ function initializeHostDesk() {
         describeBackground();
         fields.append(background);
         readProfileRules=gatheringRuleFields(fields,'profile-',profile?.rules||state.room);
+        const guestTools=el('fieldset',undefined,'config-wide profile-background');
+        guestTools.append(el('legend','Guest Page controls'));
+        const toggles=el('div',undefined,'buttons');
+        const checkboxes={};
+        for(const [key,label] of Object.entries({stats:'Room stats',search:'Search',favorites:'House Favorites',
+                                                  playlists:'Playlists',local_files:'Browse Local Files'})){
+            const wrapper=el('label',undefined,'host-inline-toggle');
+            const input=el('input');
+            input.type='checkbox';
+            input.name=key;
+            input.checked=profile?.guest_controls?.[key]!==false;
+            checkboxes[key]=input;
+            wrapper.append(input,document.createTextNode(label));
+            toggles.append(wrapper);
+        }
+        const visibilityButtons=el('div',undefined,'buttons');
+        for(const [label,value] of [['Select all',true],['Deselect all',false]]){
+            const button=el('button',label,'secondary');
+            button.type='button';
+            button.onclick=()=>Object.values(checkboxes).forEach(input=>{input.checked=value;});
+            visibilityButtons.append(button);
+        }
+        readProfileVisibility=()=>Object.fromEntries(Object.entries(checkboxes).map(([key,input])=>[key,input.checked]));
+        guestTools.append(toggles,visibilityButtons);
+        fields.append(guestTools);
         $('host-profile-title').textContent=profile?'Edit gathering profile':'New gathering profile';
         $('host-profile-status').textContent='';
         profileEditor.hidden=false;
@@ -639,7 +677,8 @@ function initializeHostDesk() {
         submit.disabled=true;
         try{
             await api('/api/host/gathering-profile',{id:profileId,name:$('host-profile-name').value,
-                uri:$('host-profile-uri').value,background_name:profileBackgroundName,rules:readProfileRules()});
+                uri:$('host-profile-uri').value,background_name:profileBackgroundName,rules:readProfileRules(),
+                guest_controls:readProfileVisibility()});
             closeProfile();
             await refresh();
             notify('Gathering profile saved.');
@@ -746,6 +785,7 @@ function initializeHostDesk() {
     const libraryVerify=$('host-library-verify');
     const libraryRoleStatus=$('host-library-role-status');
     let roleDevice='', roleSaving=false, roleDirty=false, uploadBusy=false;
+    let libraryIndexDevice='', libraryIndexGeneration=0;
     function renderLibraryRole(current){
         const device=selectedDevice();
         if(roleDevice!==device){
@@ -755,7 +795,7 @@ function initializeHostDesk() {
             $('host-library-status').textContent='';
             $('host-library-players').replaceChildren();
             $('host-library-tracks').replaceChildren();
-            $('host-library-refresh-filenames').hidden=true;
+            $('host-library-index-status').textContent='';
             $('host-library-preview-status').textContent='';
             $('host-library-preview-results').replaceChildren();
             $('host-library-force').hidden=true;
@@ -766,6 +806,12 @@ function initializeHostDesk() {
         const verified=enabled&&current.local_library_verified?.[device]===true;
         const canVerify=enabled&&(saved!=='solitary'||current.playback_helpers_verified?.[device]===true);
         $('host-library-manager').hidden=saved!=='parent';
+        const parent=saved==='parent'?device:'';
+        if(libraryIndexDevice!==parent){
+            libraryIndexDevice=parent;
+            libraryIndexGeneration++;
+            if(parent)loadLibraryIndex(parent);
+        }
         for(const option of libraryRole.options){
             option.hidden=option.value!=='solitary'&&!verified&&option.value!==saved;
             option.disabled=option.value!=='solitary'&&!verified;
@@ -820,13 +866,6 @@ function initializeHostDesk() {
         finally{roleSaving=false;renderLibraryRole(state);}
     }
     libraryVerify.onclick=verifyLibrary;
-    $('host-library-refresh-filenames').onclick=async event=>{
-        const button=event.currentTarget, device=selectedDevice();
-        button.disabled=true;
-        try{
-            if(await verifyLibrary()&&selectedDevice()===device)$('host-library-read').click();
-        }finally{button.disabled=false;}
-    };
     libraryRoleForm.onsubmit=async event=>{
         event.preventDefault();
         const device=selectedDevice();
@@ -847,25 +886,46 @@ function initializeHostDesk() {
         }
     };
 
+    async function loadLibraryIndex(device){
+        const generation=++libraryIndexGeneration;
+        const current=()=>generation===libraryIndexGeneration&&device===selectedDevice();
+        const status=$('host-library-index-status'), refreshButton=$('host-library-refresh-index');
+        const tracks=$('host-library-tracks');
+        refreshButton.disabled=true;
+        status.textContent='Loading saved index…';
+        try{
+            let data=await api('/api/host/local-library-overview',{device,resolve_filenames:true});
+            while(current()&&data.filename_job?.phase==='running'){
+                status.textContent='Reading filenames for the saved index…';
+                await new Promise(resolve=>setTimeout(resolve,1500));
+                if(current())data=await api('/api/host/local-library-overview',{device});
+            }
+            if(!current())return;
+            tracks.replaceChildren(...data.tracks.map(track=>{
+                const metadata=[track.artists==='Unknown artist'?'':track.artists,track.name].filter(Boolean).join(' - ');
+                return el('li',track.filename?track.filename+(metadata?' ('+metadata+')':''):
+                    'Filename unavailable'+(metadata?' ('+metadata+')':''));
+            }));
+            const dated=data.index_verified_at?' · verified '+new Date(data.index_verified_at*1000).toLocaleString():
+                ' · verification time unavailable';
+            status.textContent=(data.tracks.length?data.tracks.length+' saved indexed tracks'+dated:'No files are indexed on this player yet.')+
+                (data.index_needs_scan?' Scan the player to update the saved index.':'');
+            if(data.tracks.some(track=>!track.filename))status.append(' '+(data.filename_job?.error||'Some indexed tracks have no filename metadata.'));
+        }catch(error){
+            if(current()){tracks.replaceChildren();status.textContent=error.message;}
+        }finally{if(current())refreshButton.disabled=false;}
+    }
+    $('host-library-refresh-index').onclick=()=>loadLibraryIndex(selectedDevice());
     $('host-library-read').onclick=async event=>{
         const button=event.currentTarget, device=selectedDevice();
         button.disabled=true;
         const status=$('host-library-status');
         const active=()=>selectedDevice()===device;
-        status.textContent='Reading saved library…';
+        status.textContent='Checking drive space…';
         try{
             const data=await api('/api/host/local-library-overview',{device});
             if(!active())return;
-            $('host-library-tracks').replaceChildren(...data.tracks.map(track=>{
-                const metadata=[track.artists==='Unknown artist'?'':track.artists,track.name].filter(Boolean).join(' - ');
-                return el('li',track.filename?track.filename+(metadata?' ('+metadata+')':''):metadata);
-            }));
-            $('host-library-refresh-filenames').hidden=!data.tracks.some(track=>!track.filename);
-            const verified=data.index_verified_at?
-                ' · verified '+new Date(data.index_verified_at*1000).toLocaleString():
-                ' · verification time unavailable';
-            status.textContent=data.tracks.length+' saved indexed tracks'+verified+
-                (data.index_needs_scan?' · Scan the player to refresh this list.':'');
+            status.textContent='';
             const rows=$('host-library-players');
             rows.replaceChildren();
             const options=Array.from($('devices').options);
@@ -898,7 +958,7 @@ function initializeHostDesk() {
     async function waitForLibraryJob(device, job, trackUpload=false){
         while(['running','syncing'].includes(job.phase)&&(trackUpload||selectedDevice()===device)){
             if(trackUpload&&selectedDevice()===device)$('host-library-preview-status').textContent=
-                'Processing uploads: '+(job.completed||0)+' of '+job.total+' files.';
+                job.refreshing_index?'Refreshing indexed music…':'Uploading: '+(job.completed||0)+' of '+job.total+' files.';
             await new Promise(resolve=>setTimeout(resolve,1500));
             job=await api('/api/host/local-library-preview-status',{device});
         }
@@ -965,6 +1025,7 @@ function initializeHostDesk() {
             if(selectedDevice()===device){
                 if(job.results)job.results.push(...excluded);
                 showLibraryOutcome(job);
+                if(job.remind_analysis)loadLibraryIndex(device);
                 input.value='';
             }
         }catch(error){if(selectedDevice()===device)status.textContent=error.message;}

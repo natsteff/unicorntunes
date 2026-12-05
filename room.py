@@ -30,6 +30,7 @@ DEFAULTS = {'copy': COPY, 'hide_eyebrow': False, 'fair_queue': True, 'theme': ''
             'repeat_minutes': 0, 'waiting_limit': None, 'locations': {}, 'timezone': 'America/Chicago'}
 
 GATHERING_RULES = ('fair_queue', 'block_explicit', 'max_minutes', 'repeat_minutes', 'theme', 'theme_searches', 'waiting_limit')
+GUEST_CONTROLS = ('stats', 'search', 'favorites', 'playlists', 'local_files')
 BLOCKLISTS = ('blocked_tracks', 'blocked_artists')
 
 
@@ -209,6 +210,10 @@ class RoomFeatures(RequestHistory):
         active = self.meta('active_gathering_profile', {})
         return {key: active.get('rules', {}).get(key, self.room[key]) for key in GATHERING_RULES}
 
+    def gathering_guest_controls(self):
+        visibility = self.meta('active_gathering_profile', {}).get('guest_controls', {})
+        return {key: visibility.get(key, True) for key in GUEST_CONTROLS}
+
     def waiting_request_limit(self):
         override = self.gathering_rules()['waiting_limit']
         if override is not None:
@@ -246,6 +251,10 @@ class RoomFeatures(RequestHistory):
             if not isinstance(supplied, dict):
                 raise f.Failure('Invalid gathering rules.')
             previous = profiles.get(identifier, {})
+            visibility = body.get('guest_controls', previous.get('guest_controls', {}))
+            if not isinstance(visibility, dict) or any(key not in GUEST_CONTROLS or type(value) is not bool
+                                                      for key, value in visibility.items()):
+                raise f.Failure('Choose which guest controls to show.')
             uri = context_uri(body.get('uri', ''))
             background_name = str(body.get('background_name') or '').strip()[:200] if uri else ''
             if not background_name and previous.get('uri') == uri:
@@ -254,6 +263,7 @@ class RoomFeatures(RequestHistory):
             profiles[identifier] = {
                 'name': name, 'uri': uri, 'background_name': background_name,
                 'rules': dict(previous.get('rules', self.gathering_rules()), **rule_settings(supplied, GATHERING_RULES)),
+                'guest_controls': {key: visibility.get(key, True) for key in GUEST_CONTROLS},
             }
         self.set_meta('gathering_profiles', profiles)
         return {'id': identifier}
@@ -688,6 +698,7 @@ class RoomFeatures(RequestHistory):
                 'room': dict(self.room, **self.gathering_rules()),
                 'gathering_profiles': self.meta('gathering_profiles', {}) if host else {},
                 'active_gathering': self.meta('active_gathering_profile', {}) if host else {},
+                'guest_controls': self.gathering_guest_controls(),
                 'waiting_request_limit': self.waiting_request_limit(),
                 'local_library_roles': self.meta('local_library_roles', {}) if host else {},
                 'local_library_verified': {device:self.library_helper_verified(device)

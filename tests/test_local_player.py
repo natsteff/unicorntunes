@@ -179,6 +179,23 @@ class LocalPlayerTests(unittest.TestCase):
         self.assertEqual([row['filename'] for row in data['tracks']], ['a.mp3','Z.mp3'])
         self.assertTrue(all('filename' not in json.loads(row['metadata']) for row in self.app.indexed_tracks('garage')))
 
+    def test_saved_index_can_fill_missing_filenames_without_scan_or_space_probe(self):
+        self.app.action(self.sid, '/api/host/local-config',
+                        dict(enabled=True, host='garage.example', user='audio', device='garage'))
+        self.app.set_meta('local_library_verified', {'garage':['garage.example','audio',22]})
+        self.app.set_library_role('garage', 'parent')
+        garage = self.app.linked_player('garage')
+        uri = 'local:'+'a'*64
+        self.app.db.execute('INSERT INTO local_tracks VALUES(?,?)', (uri,json.dumps({'uri':uri,'name':'Demo'})))
+        self.app.db.commit()
+        garage.call = Mock(return_value={'filenames':{uri:'Demo.mp3'}})
+        route = '/api/host/local-library-overview'
+        with patch('local_player.threading.Thread', side_effect=lambda target, daemon:Mock(start=target)):
+            previously_saved = self.app.action(self.sid, route, {'device':'garage','resolve_filenames':True})
+        self.assertIsNone(previously_saved['tracks'][0]['filename'])
+        self.assertEqual(self.app.action(self.sid, route, {'device':'garage'})['tracks'][0]['filename'],'Demo.mp3')
+        garage.call.assert_called_once_with('library')
+
     def test_scan_warning_names_the_library_player_and_host_control(self):
         for device in ('garage', 'lounge'):
             self.app.action(self.sid, '/api/host/local-config',

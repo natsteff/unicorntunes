@@ -140,6 +140,7 @@
                 online = false; $('connection').textContent = 'Disconnected · displayed information may be stale. Reconnecting automatically…';
             } else {
                 state = data; csrf = data.csrf; online = true;
+                $('legacy-search').hidden = !!(data.guest_controls && data.guest_controls.search === false);
                 $('connection').textContent = 'Connected · live updates' + (data.handoff && data.handoff.stale ? ' · player status is stale' : '') + (data.error ? ' · ' + data.error : '');
                 if (kiosk.ensure(csrf)) { render(); }
             }

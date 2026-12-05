@@ -90,6 +90,27 @@ class RoomTests(unittest.TestCase):
         self.assertTrue(self.app.gathering_rules()['fair_queue'])
         self.assertFalse(self.app.effective_background('speaker').get('uri'))
 
+    def test_gathering_guest_controls_default_on_and_change_only_after_activation(self):
+        save, begin = '/api/host/gathering-profile', '/api/host/gathering'
+        guest = self.sids[1]
+        initial = self.app.room_state(guest)['guest_controls']
+        self.assertTrue(all(initial.values()))
+        visibility = dict.fromkeys(initial, False)
+        uri = 'spotify:album:' + 'a' * 22
+        profile = self.app.action(self.host, save, {'name':'Background only','uri':uri,
+                                                   'guest_controls':visibility})['id']
+        self.assertEqual(self.app.room_state(guest)['guest_controls'], initial)
+        self.app.action(self.host, begin, {'profile':profile})
+        self.assertEqual(self.app.room_state(guest)['guest_controls'], visibility)
+        self.assertEqual(self.app.queue(''), [])
+        self.assertEqual(self.app.effective_background('speaker')['uri'], uri)
+        self.app.submit(self.host, A)
+        self.assertEqual(self.app.queue('')[0]['uri'], A)
+        self.app.action(self.host, begin, {})
+        self.assertEqual(self.app.room_state(guest)['guest_controls'], initial)
+        with self.assertRaisesRegex(f.Failure, 'guest controls'):
+            self.app.action(self.host, save, {'name':'Invalid','guest_controls':{'search':'off'}})
+
     def test_start_session_applies_optional_profile_and_everyday_keeps_requests(self):
         profile = self.app.action(self.host, '/api/host/gathering-profile',
                                   {'name': 'Girls Night', 'rules': {'theme': 'Dance'}})['id']

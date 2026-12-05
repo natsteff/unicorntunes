@@ -200,7 +200,7 @@ $('browse-local').onclick=()=>{
     $('search').reset();
     $('search-source').value='local';
     submitSearch(device);
-    if(!host)jumpToSearch();
+    if(location.pathname!=='/display')jumpToSearch();
 };
 function jumpToSearch(){
     const dialog=$('guest-search-dialog');
@@ -228,15 +228,15 @@ function mountPage(){
         window.mountHostPlayback(playbackLayout);
     }else layoutPosition.after(playbackLayout);
 
-    if(guest){
+    if(guest||host){
         $('guest-search-dialog').append(searchSection);
         $('guest-favorites-dialog').append(favoritesPanel);
-        document.querySelector('.header-actions').insertBefore(statsButton,$('show-qr'));
     }else{
         playbackLayout.prepend(searchSection);
         favoritesPosition.after(favoritesPanel);
-        statsPosition.after(statsButton);
     }
+    if(guest)document.querySelector('.header-actions').insertBefore(statsButton,$('show-qr'));
+    else statsPosition.after(statsButton);
 }
 
 function switchPage(){
