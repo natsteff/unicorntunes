@@ -557,7 +557,7 @@ function initializeHostDesk() {
     $('host-diagnostics-download').onclick=async()=>{const b=$('host-diagnostics-download');b.disabled=true;try{const report=await api('/api/host/diagnostics',{});const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='unicorntunes-diagnostics.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);$('host-diagnostics-status').textContent='Report downloaded. It contains recent diagnostic events; review before sharing.';}catch(error){$('host-diagnostics-status').textContent='Unable to download diagnostics. Sign in and try again.';}finally{b.disabled=false;}};
     const gatheringChoice=$('host-gathering-choice');
     const profileEditor=$('host-profile-editor');
-    let profilesShown='', profileId='', profileBackgroundName='', readProfileRules, readProfileVisibility, profileOpenControl;
+    let profilesShown='', profileId='', profileBackgroundName='', readProfileRules, readProfileVisibility, readProfileTimeline, profileOpenControl;
     gatheringChoice.onchange=()=>renderHostDesk(state,settingsDirty);
     function closeProfile(){
         profileEditor.hidden=true;
@@ -602,6 +602,95 @@ function initializeHostDesk() {
         if(!type)return '';
         const typeName=type[0].toUpperCase()+type.slice(1);
         return name?'Selected '+typeName+' Name: '+name:'Spotify '+type+' link selected.';
+    }
+
+    function timelineEditor(fields,saved){
+        const section=el('fieldset',undefined,'profile-background profile-timeline');
+        const toggleLabel=el('label',undefined,'host-inline-toggle');
+        const enabled=el('input');
+        enabled.type='checkbox';
+        enabled.checked=saved?.enabled===true;
+        toggleLabel.append(enabled,document.createTextNode('Enable Timeline'));
+        const editor=el('div',undefined,'profile-timeline-editor');
+        const list=el('ol',undefined,'profile-timeline-list');
+        const add=el('button','Add action','secondary');
+        add.type='button';
+        const rows=[];
+        let nextEntryId=0;
+        const actionTypes={open_requests:'Open guest requests',close_requests:'Close guest requests',
+                           pause_playback:'Pause playback',resume_playback:'Resume playback'};
+        function updateOrder(){
+            for(const [index,row] of rows.entries()){
+                row.heading.textContent='Action '+(index+1);
+                row.up.disabled=index===0;
+                row.down.disabled=index===rows.length-1;
+            }
+            add.disabled=rows.length>=50;
+        }
+        function appendAction(entry={}){
+            const entryId=++nextEntryId;
+            const row=el('li');
+            const heading=el('h4');
+            const inputs=el('div',undefined,'profile-timeline-fields');
+            function control(key,label,input){
+                input.id='timeline-'+entryId+'-'+key;
+                const wrapper=el('div');
+                const caption=el('label',label);
+                caption.htmlFor=input.id;
+                wrapper.append(caption,input);
+                inputs.append(wrapper);
+                return input;
+            }
+            const time=control('time','Time (optional)',el('input'));
+            time.type='time';
+            time.value=entry.time||'';
+            const action=control('action','Action',el('select'));
+            for(const [value,label] of Object.entries(actionTypes))action.add(new Option(label,value));
+            action.value=entry.action||'open_requests';
+            const name=control('name','Name (optional)',el('input'));
+            name.maxLength=100;
+            name.value=entry.name||'';
+            const description=control('description','Description (optional)',el('input'));
+            description.maxLength=300;
+            description.value=entry.description||'';
+            const buttons=el('div',undefined,'buttons');
+            const up=el('button','Move up','secondary');
+            const down=el('button','Move down','secondary');
+            const remove=el('button','Remove','secondary');
+            up.type=down.type=remove.type='button';
+            const item={row,heading,up,down,read:()=>({time:time.value,action:action.value,name:name.value,description:description.value})};
+            function move(offset){
+                const index=rows.indexOf(item);
+                const neighbor=rows[index+offset];
+                [rows[index],rows[index+offset]]=[neighbor,item];
+                if(offset<0)list.insertBefore(row,neighbor.row);
+                else list.insertBefore(neighbor.row,row);
+                updateOrder();
+                action.focus();
+            }
+            up.onclick=()=>move(-1);
+            down.onclick=()=>move(1);
+            remove.onclick=()=>{
+                rows.splice(rows.indexOf(item),1);
+                row.remove();
+                updateOrder();
+                add.focus();
+            };
+            buttons.append(up,down,remove);
+            row.append(heading,inputs,buttons);
+            rows.push(item);
+            list.append(row);
+            updateOrder();
+            return action;
+        }
+        for(const entry of saved?.entries||[])appendAction(entry);
+        add.onclick=()=>appendAction().focus();
+        enabled.onchange=()=>{editor.hidden=!enabled.checked;};
+        enabled.onchange();
+        editor.append(el('p','Entries are saved as a draft. Leave the time blank for a manual action. Automatic execution is planned for a later update.','muted'),list,add);
+        section.append(el('legend','Timeline'),toggleLabel,editor);
+        fields.append(section);
+        return ()=>({enabled:enabled.checked,entries:rows.map(row=>row.read())});
     }
 
     function openProfile(id=''){
@@ -677,6 +766,7 @@ function initializeHostDesk() {
         readProfileVisibility=()=>Object.fromEntries(Object.entries(checkboxes).map(([key,input])=>[key,input.checked]));
         guestTools.append(toggles,visibilityButtons);
         fields.append(guestTools);
+        readProfileTimeline=timelineEditor(fields,profile?.timeline);
         $('host-profile-title').textContent=profile?'Edit gathering profile':'New gathering profile';
         $('host-profile-status').textContent='';
         profileEditor.hidden=false;
@@ -691,7 +781,7 @@ function initializeHostDesk() {
         try{
             await api('/api/host/gathering-profile',{id:profileId,name:$('host-profile-name').value,
                 uri:$('host-profile-uri').value,background_name:profileBackgroundName,rules:readProfileRules(),
-                guest_controls:readProfileVisibility()});
+                guest_controls:readProfileVisibility(),timeline:readProfileTimeline()});
             closeProfile();
             await refresh();
             notify('Gathering profile saved.');

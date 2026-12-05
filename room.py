@@ -2,6 +2,7 @@
 import copy
 import hashlib
 import json
+import re
 import secrets
 import sqlite3
 import os
@@ -14,6 +15,31 @@ import foxtunes as f
 from request_history import RequestHistory
 
 SHY = '<Shy guy - name not provided>'
+TIMELINE_ACTIONS = {'open_requests', 'close_requests', 'pause_playback', 'resume_playback'}
+
+
+def timeline_settings(value):
+    if not isinstance(value, dict) or type(value.get('enabled')) is not bool:
+        raise f.Failure('Choose whether to enable the Timeline.')
+    entries = value.get('entries')
+    if not isinstance(entries, list) or len(entries) > 50:
+        raise f.Failure('A Timeline can contain up to 50 actions.')
+    saved = []
+    for number, entry in enumerate(entries, 1):
+        if not isinstance(entry, dict):
+            raise f.Failure(f'Check Timeline action {number}.')
+        when, action = entry.get('time'), entry.get('action')
+        name, description = entry.get('name'), entry.get('description')
+        if not isinstance(when, str) or (when and not re.fullmatch(r'(?:[01][0-9]|2[0-3]):[0-5][0-9]', when)):
+            raise f.Failure(f'Choose a valid time for Timeline action {number}, or leave it blank for a manual action.')
+        if not isinstance(action, str) or action not in TIMELINE_ACTIONS:
+            raise f.Failure(f'Choose a valid Timeline action for entry {number}.')
+        if not isinstance(name, str) or len(name) > 100 or not isinstance(description, str) or len(description) > 300:
+            raise f.Failure(f'Check the name and description for Timeline action {number}.')
+        saved.append(dict(time=when, action=action, name=name.strip(), description=description.strip()))
+    return dict(enabled=value['enabled'], entries=saved)
+
+
 COPY = {
     'tagline': "THE ROOM'S SOUNDTRACK", 'eyebrow': 'GOOD COMPANY. GREAT MUSIC.',
     'headline': 'What should we play next?',
@@ -259,11 +285,14 @@ class RoomFeatures(RequestHistory):
             background_name = str(body.get('background_name') or '').strip()[:200] if uri else ''
             if not background_name and previous.get('uri') == uri:
                 background_name = previous.get('background_name', '')
+            timeline = (timeline_settings(body['timeline']) if 'timeline' in body
+                        else previous.get('timeline', {'enabled': False, 'entries': []}))
             identifier = identifier or secrets.token_hex(12)
             profiles[identifier] = {
                 'name': name, 'uri': uri, 'background_name': background_name,
                 'rules': dict(previous.get('rules', self.gathering_rules()), **rule_settings(supplied, GATHERING_RULES)),
                 'guest_controls': {key: visibility.get(key, True) for key in GUEST_CONTROLS},
+                'timeline': timeline,
             }
         self.set_meta('gathering_profiles', profiles)
         return {'id': identifier}

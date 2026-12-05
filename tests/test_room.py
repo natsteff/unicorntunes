@@ -111,6 +111,36 @@ class RoomTests(unittest.TestCase):
         with self.assertRaisesRegex(f.Failure, 'guest controls'):
             self.app.action(self.host, save, {'name':'Invalid','guest_controls':{'search':'off'}})
 
+    def test_timeline_draft_saves_with_profile_and_preserves_order_when_disabled(self):
+        save = '/api/host/gathering-profile'
+        profile = self.app.action(self.host, save, {'name':'Game Day'})['id']
+        def timeline():
+            return self.app.room_state(self.host)['gathering_profiles'][profile]['timeline']
+
+        self.assertEqual(timeline(), {'enabled':False, 'entries':[]})
+        entries = [
+            {'time':'19:00', 'action':'close_requests', 'name':'Kickoff', 'description':''},
+            {'time':'19:00', 'action':'pause_playback', 'name':'During game', 'description':''},
+            {'time':'', 'action':'resume_playback', 'name':'Postgame', 'description':'Resume when ready'},
+        ]
+        draft = {'enabled':True, 'entries':entries}
+        profile_body = {'id':profile, 'name':'Game Day'}
+        self.app.action(self.host, save, dict(profile_body, timeline=draft))
+        self.assertEqual(timeline(), draft)
+        self.app.action(self.host, '/api/host/gathering', {'profile':profile})
+        self.assertEqual(self.app.room_state(self.sids[1])['gathering_profiles'], {})
+        self.assertEqual(self.app.room_state(self.sids[1])['active_gathering'], {})
+        self.assertTrue(self.app.accepting)
+
+        with self.assertRaisesRegex(f.Failure, 'valid time'):
+            invalid = dict(draft, entries=[dict(entries[0], time='25:00')])
+            self.app.action(self.host, save, dict(profile_body, timeline=invalid))
+        self.assertEqual(timeline(), draft)
+        disabled = dict(draft, enabled=False)
+        self.app.action(self.host, save, dict(profile_body, timeline=disabled))
+        self.app.action(self.host, save, profile_body)
+        self.assertEqual(timeline(), disabled)
+
     def test_start_session_applies_optional_profile_and_everyday_keeps_requests(self):
         profile = self.app.action(self.host, '/api/host/gathering-profile',
                                   {'name': 'Girls Night', 'rules': {'theme': 'Dance'}})['id']

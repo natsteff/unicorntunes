@@ -76,6 +76,15 @@
 .profile-background .buttons{margin:0 0 10px}
 .profile-background label{display:block}
 .profile-background input{width:100%}
+.profile-timeline .host-inline-toggle{display:inline-flex}
+.profile-timeline .host-inline-toggle input{width:auto}
+.profile-timeline-editor{margin-top:12px}
+.profile-timeline-list{margin:0;padding:0;list-style:none}
+.profile-timeline-list li{margin:12px 0;padding:12px;border:1px solid #444;border-radius:8px}
+.profile-timeline-list h4{margin:0 0 10px}
+.profile-timeline-fields{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr))}
+.profile-timeline-fields input,.profile-timeline-fields select{display:block;width:100%;margin-top:4px}
+.profile-timeline-list .buttons{margin:12px 0 0}
 
 #host-gathering-profiles{display:grid;gap:8px;margin-top:12px}
 #host-gathering-profiles p{margin:0}
