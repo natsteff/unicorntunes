@@ -135,6 +135,18 @@ function initializeHostDesk() {
           <div class="host-card"><h4>During playback</h4>
             <div class="host-action-row"><div id="host-pause-slot"></div><p id="host-pause-help">Pause audio and stop automatic request handoff.</p></div>
             <div class="host-action-row"><div id="host-skip-slot"></div><p>Play the next request; if none is waiting, advance Spotify.</p></div>
+            <div class="host-action-row"><button id="host-clear-queue" type="button" class="secondary">Clear queue</button><p>Remove waiting requests and optionally stop playback.</p></div>
+            <p id="host-clear-queue-status" role="status" hidden></p>
+            <dialog id="host-clear-queue-dialog" aria-labelledby="host-clear-queue-title">
+              <h3 id="host-clear-queue-title">Clear the request queue?</h3>
+              <p>Waiting requests will be removed. The gathering and play history will be kept.</p>
+              <label class="host-checkbox"><input id="host-clear-stop-track" type="checkbox" checked> Stop currently playing track</label>
+              <p id="host-clear-queue-help" class="muted"></p>
+              <form method="dialog" class="buttons">
+                <button class="secondary" value="cancel" autofocus>Cancel</button>
+                <button class="host-danger" value="clear">Clear queue</button>
+              </form>
+            </dialog>
             <div class="host-action-row"><div id="host-stop-slot"></div><p>Stop automatic handoff. Music already playing continues.</p></div>
             <div class="host-action-row"><button id="host-end-session" type="button" class="host-danger">End Session</button><div>
               <p id="host-end-help">Clear remaining requests and reset the gathering.</p>
@@ -464,6 +476,7 @@ function initializeHostDesk() {
         const next=current.error||health.reason||(health.stale?'Playback status is stale. Open Setup & troubleshooting to check player health.':!current.spotify_connected?'Connect Spotify in Setup & troubleshooting.':running?(health.idle?'Ready for the next request.':'Use Pause, Next track or Stop handoff below. No restart needed for each song.'):'Choose a player, then Start session. Any music already playing may continue.');
         $('host-next-step').textContent=next;
         const moving=!!current.device&&!!$('devices').value&&$('devices').value!==current.device;
+        $('host-clear-queue').disabled=!current.device||$('host-clear-queue').dataset.busy==='true';
         const starting=health.status==='Starting';
         $('stop').disabled=!running&&!starting;
         $('pause').textContent=current.now&&!current.now.playing?'Resume playback':'Pause playback';
@@ -1375,6 +1388,42 @@ function initializeHostDesk() {
         try{await api('/api/host/shutdown-standby',{device,confirm:true});}
         catch(error){standbyError={device,message:error.message};}
         finally{standbyBusy='';await refresh();}
+    };
+    const clearQueueButton=$('host-clear-queue');
+    const clearQueueDialog=$('host-clear-queue-dialog');
+    const clearStopTrack=$('host-clear-stop-track');
+    const clearQueueStatus=$('host-clear-queue-status');
+    let clearQueueTarget;
+    clearQueueButton.onclick=()=>{
+        if(!state.device)return;
+        clearQueueTarget={device:state.device,gathering:state.gathering};
+        clearQueueDialog.returnValue='';
+        clearStopTrack.checked=true;
+        const option=Array.from($('devices').options).find(item=>item.value===state.device);
+        const name=option?.dataset.name||state.player_names?.[state.device]||'the session player';
+        const help=$('host-clear-queue-help');
+        help.textContent='This stops playback on '+name+' and pauses automatic handoff.';
+        help.hidden=false;
+        clearQueueDialog.showModal();
+    };
+    clearStopTrack.onchange=()=>$('host-clear-queue-help').hidden=!clearStopTrack.checked;
+    clearQueueDialog.onclose=async()=>{
+        if(clearQueueDialog.returnValue!=='clear')return;
+        clearQueueButton.dataset.busy='true';
+        clearQueueButton.disabled=true;
+        clearQueueStatus.hidden=false;
+        clearQueueStatus.textContent='Clearing waiting requests…';
+        try{
+            const result=await api('/api/host/clear-queue',{...clearQueueTarget,confirm:true,stop_track:clearStopTrack.checked});
+            const removed=result.removed===1?'1 waiting request removed.':result.removed+' waiting requests removed.';
+            const remaining=result.remaining?' Requests already sent or awaiting host review: '+result.remaining+'. Check the queue to reconcile them.':'';
+            clearQueueStatus.textContent=removed+remaining+(result.warning?' '+result.warning:result.stopped?' Playback and automatic handoff stopped.':'');
+        }catch(error){clearQueueStatus.textContent=error.message;}
+        finally{
+            delete clearQueueButton.dataset.busy;
+            clearQueueButton.disabled=!state.device;
+            await refreshAfterPlaybackAction();
+        }
     };
     $('host-end-session').onclick=async event=>{
         const button=event.currentTarget, device=endTarget(state);

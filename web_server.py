@@ -781,6 +781,56 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
             self.next_poll = time.monotonic() + 30
             raise f.Failure(self.reason)
 
+    def clear_request_queue(self, body):
+        stop_track = body.get('stop_track')
+        if body.get('confirm') is not True or type(stop_track) is not bool:
+            raise f.Failure('Confirm clearing the queue and choose whether to stop playback.')
+        device = body.get('device')
+        if not device or device != self.device or body.get('gathering') != self.meta('gathering'):
+            raise f.Failure('The session player or gathering changed. Refresh Playback and try again.')
+        if stop_track and self.startup_pending:
+            raise f.Failure('Wait for session startup to finish before stopping playback.')
+        with self.db:
+            removed = self.db.execute(
+                "UPDATE songs SET state='removed',detail='Cleared by host' WHERE state='waiting'"
+            ).rowcount
+            self.db.execute("INSERT OR REPLACE INTO room_meta VALUES('next_request','null')")
+        warning = ''
+        if stop_track:
+            self.stop_session_handoff()
+            self.reason = 'Handoff stopped after the host cleared the queue.'
+            try:
+                if self.local_active:
+                    row = self.db.execute('SELECT state FROM songs WHERE id=?', (self.local_active['id'],)).fetchone()
+                    if not self.local_bound() or self.local_active.get('starting') or not row or row['state'] == 'uncertain':
+                        raise f.Failure('Check the linked player and reconcile the local request.')
+                    self.stop_local_owned()
+                    if self.now:
+                        self.now = dict(self.now, playing=False)
+                else:
+                    state = self.api.call('/me/player')
+                    if (state.get('device') or {}).get('id') != device:
+                        raise f.Failure('Spotify could not confirm that the session player is active.')
+                    if state.get('is_playing'):
+                        self.api.call('/me/player/pause', 'PUT', params={'device_id': device})
+                        for _ in range(4):
+                            observed = self.api.call('/me/player')
+                            if (observed.get('device') or {}).get('id') != device:
+                                break
+                            if observed.get('is_playing') is False:
+                                break
+                            time.sleep(.25)
+                        if (observed.get('device') or {}).get('id') != device or observed.get('is_playing') is not False:
+                            raise f.Failure('Spotify pause could not be confirmed.')
+            except f.Failure as error:
+                warning = 'Playback stop could not be verified. ' + str(error)
+            self.error = warning
+        remaining = self.db.execute(
+            "SELECT COUNT(*) FROM songs WHERE state IN ('sending','accepted','queued','uncertain')"
+        ).fetchone()[0]
+        self.request_playback_refresh()
+        return {'removed': removed, 'remaining': remaining, 'stopped': stop_track and not warning, 'warning': warning}
+
     def skip_request(self):
         next_local = next((r for r in self.queue('') if r['state']=='waiting'), None)
         if self.local_active or (next_local and next_local['uri'].startswith('local:')):
@@ -973,7 +1023,7 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
     def action(self, sid, route, body):
         observed = route in ('/api/host/start','/api/host/stop','/api/host/pause',
                             '/api/host/resume','/api/host/skip','/api/host/background','/api/host/end-session',
-                            '/api/host/reconcile','/api/request','/api/vote')
+                            '/api/host/reconcile','/api/host/clear-queue','/api/request','/api/vote')
         with self.diagnostics.operation():
             before = self.diagnostic_snapshot()
             if observed:self.diagnostics.emit('action.started', action=route, snapshot=before)
@@ -1132,6 +1182,8 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
             self.reason = '' if enabled else 'Handoff stopped by host.'
             self.error = ''
             self.next_poll = 0
+        elif route == '/api/host/clear-queue':
+            return self.clear_request_queue(body)
         elif route == '/api/host/remove':
             row = self.db.execute('SELECT state FROM songs WHERE id=?', (int(body['id']),)).fetchone()
             if not row or row['state'] != 'waiting':

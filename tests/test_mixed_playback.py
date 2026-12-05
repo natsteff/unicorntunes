@@ -213,6 +213,54 @@ class MixedPlaybackTests(unittest.TestCase):
         self.request(SPOTIFY);self.app.skip_request()
         self.assertEqual(self.mpd.state['state'],'stop');self.assertTrue(self.spotify.state['is_playing'])
 
+    def clear_queue(self, stop_track, **overrides):
+        body = dict(confirm=True, stop_track=stop_track, device='speaker',
+                    gathering=self.app.meta('gathering'))
+        return self.app.action(self.sid, '/api/host/clear-queue', dict(body, **overrides))
+
+    def test_clear_queue_can_keep_current_track_and_unresolved_requests(self):
+        current = self.start()
+        self.app.poll(force=True)
+        waiting = self.request(SPOTIFY)
+        guest, _ = self.app.session('')
+        self.assertTrue(any(row['id'] == waiting['id'] for row in self.app.queue(guest)))
+        self.events.clear()
+        with self.assertRaises(f.Failure):
+            self.clear_queue(False, confirm=False)
+        self.assertEqual(self.row(SPOTIFY)['state'], 'waiting')
+
+        self.assertEqual(self.clear_queue(False), dict(removed=1, remaining=0, stopped=False, warning=''))
+        self.assertFalse(self.app.queue(guest))
+        self.assertEqual(self.row()['state'], 'playing')
+        self.assertEqual(self.app.local_active['id'], current['id'])
+        self.assertTrue(self.app.enabled)
+        self.assertFalse(self.events)
+
+        queued = self.request(SPOTIFY)
+        self.app.db.execute("UPDATE songs SET state='queued' WHERE id=?", (queued['id'],))
+        self.app.db.commit()
+        self.assertEqual(self.clear_queue(True), dict(removed=0, remaining=1, stopped=True, warning=''))
+        self.assertEqual(self.app.db.execute('SELECT state FROM songs WHERE id=?', (queued['id'],)).fetchone()[0], 'queued')
+        self.assertEqual(self.row()['state'], 'past')
+        self.assertEqual(self.mpd.state['state'], 'stop')
+        self.assertFalse(self.app.enabled)
+        self.assertEqual(self.app.db.execute('SELECT COUNT(*) FROM plays').fetchone()[0], 1)
+
+    def test_clear_queue_stops_only_the_session_spotify_player(self):
+        self.request()
+        with self.assertRaises(f.Failure):
+            self.clear_queue(True, device='other')
+        self.assertEqual(self.row()['state'], 'waiting')
+        self.spotify.state['device'] = {'id': 'other'}
+        result = self.clear_queue(True)
+        self.assertEqual(result['removed'], 1)
+        self.assertIn('could not be verified', result['warning'])
+        self.assertTrue(self.spotify.state['is_playing'])
+        self.assertFalse(any(event[1] == '/me/player/pause' for event in self.events))
+        self.spotify.state['device'] = {'id': 'speaker'}
+        self.assertTrue(self.clear_queue(True)['stopped'])
+        self.assertFalse(self.spotify.state['is_playing'])
+
     def test_next_local_waits_until_spotify_end(self):
         current=self.request(SPOTIFY)
         self.app.record_attempt(current,'direct')
@@ -263,6 +311,22 @@ class MixedPlaybackTests(unittest.TestCase):
         self.assertEqual(self.row()['state'], 'past')
         self.assertEqual(self.app.local_active['uri'], other['uri'])
         self.assertEqual(self.events.count(('mpd', 'play')), 2)
+        self.assertTrue(self.app.enabled)
+
+    def test_mpd_torn_read_at_end_restores_spotify_background(self):
+        self.start()
+        self.mpd.state['progress_ms'] = 57000
+        self.app.poll(force=True)
+        playlist = 'spotify:playlist:' + 'p'*22
+        self.app.set_meta('house_background', {'uri':playlist})
+        torn = dict(self.mpd.state, uri=None)
+        stopped = dict(state='stop', uri=None, song_id=None, progress_ms=0)
+        with patch.object(self.app.local, 'call', side_effect=[torn, stopped, stopped]):
+            self.app.poll(force=True)
+        self.assertIn(('spotify', '/me/player/play', 'PUT', {'context_uri':playlist}), self.events)
+        self.assertTrue(self.spotify.state['is_playing'])
+        self.assertIsNone(self.app.local_active)
+        self.assertEqual(self.row()['state'], 'past')
         self.assertTrue(self.app.enabled)
 
     def test_restart_preserves_local_ownership_but_disables_dispatch(self):

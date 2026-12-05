@@ -1737,17 +1737,22 @@ class LocalPlayback:
             raise
 
     def owned_local_status(self, *, allow_stopped_without_item=False):
-        status = self.local.call('status')
         active = self.local_active
-        # MPD can discard the current item when the final track ends. The
-        # caller must still verify that playback was observed near the end.
-        if (allow_stopped_without_item and status.get('state') == 'stop'
-                and status.get('uri') is None and status.get('song_id') is None):
-            return status
-        if active and (status.get('uri') != active['uri'] or
-                       (active.get('song_id') is not None and str(status.get('song_id')) != active['song_id'])):
-            raise f.Failure('MPD track ownership changed. Check the local player before reconciling.')
-        return status
+        for _ in range(2):
+            status = self.local.call('status')
+            uri, song_id = status.get('uri'), status.get('song_id')
+            if not active or (uri == active['uri'] and
+                              (active.get('song_id') is None or str(song_id) == active['song_id'])):
+                return status
+            # A stop with no item can follow natural completion. poll_local
+            # still checks the last observed progress before advancing.
+            if allow_stopped_without_item and status.get('state') == 'stop' and uri is None and song_id is None:
+                return status
+            # Older helpers can combine the previous song ID with an empty
+            # current item. Retry only an incomplete identity.
+            if (uri is None) == (song_id is None):
+                break
+        raise f.Failure('MPD track ownership changed. Check the local player before reconciling.')
 
     def stop_local_owned(self):
         if not self.local_active: return
