@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 import foxtunes as f
+import announcement_audio
 import web_server as w
 
 LOCAL = 'local:' + 'a'*64
@@ -68,7 +69,10 @@ class MixedPlaybackTests(unittest.TestCase):
         self.app.db.execute('INSERT INTO local_tracks VALUES(?,?)',(LOCAL,json.dumps(SONG)));self.app.db.commit()
         self.sid,self.session=self.app.session('');self.session['host']=True
         self.app.catalog[SPOTIFY]=w.track(self.spotify.state['item'])
-    def tearDown(self):self.app.db.close();self.temp.cleanup()
+    def tearDown(self):
+        self.app.retire_session_announcements()
+        self.app.db.close()
+        self.temp.cleanup()
     def request(self,uri=LOCAL):
         self.app.submit(self.sid,uri)
         return next(r for r in self.app.queue(self.sid) if r['uri']==uri)
@@ -78,6 +82,46 @@ class MixedPlaybackTests(unittest.TestCase):
     def finish(self):
         self.mpd.state['progress_ms']=57000;self.app.poll(force=True)
         self.mpd.state['state']='stop';self.app.poll(force=True)
+
+    def test_announcements_stage_in_playback_order_and_resume_spotify(self):
+        audio_id = announcement_audio.upload(Path(self.temp.name), b'ID3fixture')['audio_id']
+        later_id = announcement_audio.upload(Path(self.temp.name), b'ID3later')['audio_id']
+        gathering = self.app.meta('gathering')
+        provider = self.app.local
+        staged = []
+        def call(action, **args):
+            if action == 'announcement_stage':
+                staged.append(args['audio'])
+                return {'ready':True}
+            if action == 'announcement_ready':
+                return {'ready':True, 'idle':True}
+            if action == 'announcement_play':
+                self.assertFalse(self.spotify.state['is_playing'])
+                return {'song_id':'7'}
+            if action == 'announcement_status':
+                return {'state':'stop', 'owned':True}
+            return {}
+        provider.call = call
+        entries = [
+            (1, {'audio_id':audio_id, 'time':'18:00'}),
+            (2, {'audio_id':later_id, 'time':'18:00'}),
+            (0, {'audio_id':'0'*64, 'time':'20:00'}),
+        ]
+        session = announcement_audio.AnnouncementSession(Path(self.temp.name), 'speaker', gathering, provider, entries, '18:00')
+        self.app.announcement_session = session
+        self.assertTrue(session.immediate_done.wait(2))
+        self.assertEqual(staged, [b'ID3fixture', b'ID3later'])
+        payload = {'device':'speaker', 'gathering':gathering}
+        route = '/api/host/announcement-play'
+        result = self.app.action(self.sid, route, dict(payload, index=0))
+        self.assertIn('skipped', result['notice'].lower())
+        self.assertTrue(self.spotify.state['is_playing'])
+        self.app.action(self.sid, route, dict(payload, index=1))
+        self.assertFalse(self.spotify.state['is_playing'])
+        self.app.poll(force=True)
+        self.app.poll(force=True)
+        self.assertTrue(self.spotify.state['is_playing'])
+        self.assertIn('Spotify is playing', self.app.announcement_notice)
 
     def test_search_both_and_local_only_browse(self):
         result=self.app.mixed_search({'q':['Song']})

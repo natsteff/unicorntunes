@@ -511,6 +511,17 @@ class RoomTests(unittest.TestCase):
                 post(generation, sample)
             self.assertEqual(denied.exception.code, 403)
             post('/api/host/login', {'password':self.app.password})
+            uploaded = urllib.request.Request(base + '/api/host/announcement-upload', data=b'ID3fixture',
+                headers={'Content-Type':'application/octet-stream','Origin':base,'X-FoxTunes-CSRF':state['csrf']})
+            with client.open(uploaded) as response:
+                uploaded_id = json.load(response)['audio_id']
+            save = '/api/host/gathering-profile'
+            file_entry = dict(action='upload_announcement', time='', name='', description='',
+                              audio_id=uploaded_id, audio_title='Kickoff', save_to_library=True)
+            post(save, {'name':'Upload test', 'timeline':{'enabled':True, 'entries':[file_entry]}})
+            self.assertEqual(self.app.meta('announcement_library'), {uploaded_id:'Kickoff'})
+            post(save, {'name':'Reuse test', 'timeline':{'enabled':True, 'entries':[
+                dict(file_entry, action='reuse_announcement')]}})
             self.assertEqual(len(self.app.announcement_voices()), 7)
             post('/api/host/announcement-voices', {'enabled':['google-us', 'samantha']})
             with self.assertRaises(HTTPError) as unsupported:
@@ -531,7 +542,6 @@ class RoomTests(unittest.TestCase):
             self.assertEqual(private.exception.code, 403)
 
             entry = dict(sample, action='speak_announcement', time='', name='', description='', **generated)
-            save = '/api/host/gathering-profile'
             profile = post(save, {'name':'Game Day', 'timeline':{'enabled':True, 'entries':[entry]}})['id']
             post('/api/host/announcement-voices', {'enabled':['samantha']})
             post(save, {'id':profile, 'name':'Game Day', 'timeline':{'enabled':True, 'entries':[entry]}})

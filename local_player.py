@@ -103,10 +103,11 @@ class RemoteMPD:
             raise f.Failure(str(result.get('error', 'The player could not apply the change.'))[:300])
         return result
 
-    def call(self,action,**args):
+    def call(self,action,*,audio=None,**args):
         command=self.ssh_command('local-player.key', 'unicorntunes-mpd', reuse=True)
         try:
-            result=subprocess.run(command,input=json.dumps(dict(action=action,**args))+'\n',text=True,capture_output=True,timeout=125 if action.startswith('soloist_update_') else 45 if action in ('picture','soloist_restart','soloist_status','output_volume_status','output_volume_set') else 12)
+            payload=(json.dumps(dict(action=action,**args))+'\n').encode()
+            result=subprocess.run(command,input=payload+(audio or b''),capture_output=True,timeout=125 if action.startswith('soloist_update_') else 45 if action in ('picture','soloist_restart','soloist_status','output_volume_status','output_volume_set') else 12)
             if len(result.stdout)>24_000_000:raise f.Failure('Local library response is too large.')
             if not result.stdout.strip():raise f.Failure('Local-player SSH connection failed. Check its address, dedicated key and pinned host key.')
             payload=json.loads(result.stdout)
@@ -1045,6 +1046,7 @@ class LocalPlayback:
         return {'shutdown_accepted':True}
 
     def finish_session_end(self, device, progress, *, shutdown=False, warning=''):
+        self.retire_session_announcements()
         now = time.time()
         gathering = self.meta('gathering') + 1
         if shutdown:
@@ -1074,6 +1076,8 @@ class LocalPlayback:
         return result
 
     def end_linked_session(self, device, status=None):
+        if self.announcement_session and self.announcement_session.active:
+            raise f.Failure('Wait for the current announcement to finish.')
         if self.library_writes_running(device):
             raise f.Failure('Wait for the local library operation before shutting down this player.')
         if not device or device != self.device or self.end_session_device() != device or not self.local_bound():
@@ -1092,6 +1096,8 @@ class LocalPlayback:
         return self.finish_session_end(device, progress, shutdown=True)
 
     def end_session(self, device, gathering=None, *, shutdown=None):
+        if self.announcement_session and self.announcement_session.active:
+            raise f.Failure('Wait for the current announcement to finish.')
         if self.library_writes_running(device):
             raise f.Failure('Wait for the local library operation before ending the session.')
         if not device or device != self.end_session_device():

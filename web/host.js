@@ -163,6 +163,7 @@ function initializeHostDesk() {
         </div>
         <p id="host-background-status" role="status"></p>
         <div id="host-background-warning" class="host-card" hidden><p>No background music selected for this configuration. Choose a playlist to keep music playing after requests run out.</p><button type="button" class="secondary" data-background-pick="player">Choose a playlist</button></div>
+        <p id="host-announcement-playback-status" role="status" hidden></p>
         <div class="host-help-links" id="host-playback-shortcuts"><button type="button" class="secondary" data-host-volume>Volume controls</button><button type="button" class="secondary" data-host-go="player">Player settings</button><button type="button" class="secondary" data-host-go="setup">Player setup &amp; connection help</button></div>
         <details class="host-card" id="host-current-gathering-settings">
           <summary>Current gathering settings</summary>
@@ -184,6 +185,11 @@ function initializeHostDesk() {
         <div class="host-card"><h4>Existing Gathering Profiles</h4>
           <div id="host-gathering-profiles"></div>
         </div>
+        <section id="host-announcement-test" class="host-card" hidden>
+          <h4>Test announcements on the session player</h4>
+          <div id="host-announcement-test-list"></div>
+          <p id="host-announcement-test-status" role="status"></p>
+        </section>
         <section id="host-profile-editor" class="host-card" aria-labelledby="host-profile-title" hidden>
           <div class="sectionhead"><h3 id="host-profile-title">Gathering profile</h3><button type="button" id="host-profile-close" class="secondary">Cancel</button></div>
           <form id="host-profile-form" class="host-settings-form">
@@ -464,6 +470,7 @@ function initializeHostDesk() {
         renderShutdownProgress(current);
         renderStandbyShutdown(current);
         renderAnnouncementSetup(current.announcement_voices);
+        renderAnnouncementTests(current);
         $('host-restrict-playlists').checked=current.restrict_playlists!==false;
         const expiry=current.soloist_expiry_warning;
         $('host-soloist-expiry').hidden=!expiry;
@@ -572,6 +579,7 @@ function initializeHostDesk() {
     gatheringChoice.onchange=()=>renderHostDesk(state,settingsDirty);
     function closeProfile(){
         window.speechSynthesis?.cancel();
+        $('host-profile-fields').querySelectorAll('audio').forEach(audio=>audio.pause());
         profileEditor.hidden=true;
         profileOpenControl?.focus();
     }
@@ -862,6 +870,158 @@ function initializeHostDesk() {
         return {wrapper,read:()=>({announcement:text.value,voice:picker.input.value,audio_id:approve.checked?audioId:''})};
     }
 
+    function timelineAnnouncementFile(seed, reuse){
+        const wrapper=el('div',undefined,'profile-timeline-media');
+        const audio=el('audio');
+        audio.controls=true;
+        audio.preload='none';
+        const status=el('p',undefined,'muted');
+        status.setAttribute('role','status');
+        let id=seed.audio_id||'', title=seed.audio_title||'', busy=false;
+        function updateAudio(){
+            audio.hidden=!id;
+            if(id)audio.src='/api/host/announcement-audio?'+new URLSearchParams({id});
+            else{audio.removeAttribute('src');audio.load();}
+        }
+        audio.onerror=()=>{status.textContent='This announcement audio is unavailable. Choose another clip.';};
+        updateAudio();
+        const saveToLibrary=el('input');
+        saveToLibrary.type='checkbox';
+        if(reuse){
+            const label=el('label','Saved announcement');
+            const select=el('select');
+            select.setAttribute('aria-label','Saved announcement');
+            function options(){
+                const library=state.announcement_library||{};
+                select.replaceChildren(new Option('Choose an announcement',''));
+                for(const [key,name] of Object.entries(library).sort((a,b)=>a[1].localeCompare(b[1])))
+                    select.add(new Option(name,key));
+                if(id&&!library[id])select.add(new Option(title+' · Previously saved',id));
+                select.value=id;
+            }
+            options();
+            select.onfocus=options;
+            select.onchange=()=>{
+                id=select.value;
+                title=select.selectedOptions[0]?.textContent||'';
+                status.textContent='';
+                updateAudio();
+            };
+            label.append(select);
+            wrapper.append(label);
+        }else{
+            const label=el('label','Announcement MP3');
+            const file=el('input');
+            file.type='file';
+            file.accept='.mp3,audio/mpeg';
+            label.append(file);
+            wrapper.append(label);
+            const upload=el('button','Upload MP3','secondary');
+            upload.type='button';
+            const source=el('button','Source Recommendations','secondary');
+            source.type='button';
+            source.onclick=()=>announcementSources.showModal();
+            upload.onclick=async()=>{
+                const clip=file.files[0];
+                if(!clip){file.focus();return;}
+                if(!clip.size||clip.size>2*1024*1024){status.textContent='Choose an MP3 up to 2 MiB.';return;}
+                busy=true;
+                upload.disabled=file.disabled=true;
+                status.textContent='Uploading announcement…';
+                try{
+                    const response=await fetch('/api/host/announcement-upload',{method:'POST',
+                        headers:{'Content-Type':'application/octet-stream','X-FoxTunes-CSRF':csrf},body:clip});
+                    const result=await response.json();
+                    if(!response.ok)throw Error(result.error||'Upload failed.');
+                    id=result.audio_id;
+                    title=clip.name.replace(/\.mp3$/i,'').trim().slice(0,200)||'Announcement';
+                    updateAudio();
+                    status.textContent='Uploaded '+title+'. Preview the clip, then save the profile.';
+                }catch(error){status.textContent=error.message;}
+                finally{busy=false;upload.disabled=file.disabled=false;}
+            };
+            const libraryLabel=el('label',undefined,'host-inline-toggle');
+            libraryLabel.append(saveToLibrary,document.createTextNode('Save to announcement library'));
+            const buttons=el('div',undefined,'buttons');
+            buttons.append(upload,source);
+            wrapper.append(buttons,libraryLabel);
+            if(id)status.textContent='Saved clip: '+title;
+        }
+        wrapper.append(audio,status);
+        return {wrapper,read:()=>{
+            if(busy)throw Error('Wait for the announcement upload to finish before saving.');
+            return {audio_id:id,audio_title:title,save_to_library:saveToLibrary.checked};
+        }};
+    }
+
+    let announcementTestRevision='', announcementTesting=false;
+    function renderAnnouncementTests(current){
+        const playback=current.announcement_playback;
+        const panel=$('host-announcement-test');
+        panel.hidden=!playback?.device||playback.gathering!==current.gathering;
+        const playbackStatus=$('host-announcement-playback-status');
+        const skipped=panel.hidden?[]:Object.values(playback.entries).filter(message=>message.startsWith('Skipped:'));
+        const feedback=panel.hidden?'':playback.notice||skipped[0]||'';
+        playbackStatus.hidden=!feedback;
+        playbackStatus.textContent=feedback;
+        if(panel.hidden){announcementTestRevision='';return;}
+        const revision=JSON.stringify([playback,current.enabled,announcementTesting]);
+        if(revision===announcementTestRevision)return;
+        announcementTestRevision=revision;
+        const list=$('host-announcement-test-list');
+        const status=$('host-announcement-test-status');
+        list.replaceChildren();
+        status.textContent=playback.notice||'';
+        for(const [index,ready] of Object.entries(playback.entries)){
+            const entry=current.active_gathering?.timeline?.entries?.[index];
+            if(!entry)continue;
+            const row=el('div',undefined,'host-action-row');
+            const button=el('button','Play announcement','secondary');
+            button.type='button';
+            const title=entry.name||entry.audio_title||entry.announcement||'Announcement';
+            button.setAttribute('aria-label','Play announcement: '+title);
+            button.disabled=playback.playing||announcementTesting||!current.enabled||ready!=='Ready on the player';
+            button.onclick=async()=>{
+                announcementTesting=true;
+                button.disabled=true;
+                let notice='';
+                try{
+                    const result=await api('/api/host/announcement-play',{
+                        index:Number(index),device:playback.device,gathering:playback.gathering});
+                    notice=result.notice||'Checking announcement playback…';
+                }catch(error){notice=error.message;}
+                finally{
+                    announcementTesting=false;
+                    await refreshAfterPlaybackAction();
+                    if(notice)status.textContent=notice;
+                }
+            };
+            row.append(button,el('p',title+' · '+ready));
+            list.append(row);
+        }
+    }
+
+    const announcementSources=el('dialog');
+    announcementSources.setAttribute('aria-label','Source Recommendations');
+    const sourceList=el('ul');
+    for(const [name,url] of [
+        ['ElevenLabs','https://elevenlabs.io/pricing'],['Luvvoice','https://luvvoice.com/'],
+        ['ttsMP3','https://ttsmp3.com/'],['Voicemaker','https://voicemaker.in/'],
+    ]){
+        const item=el('li'), link=el('a',name);
+        link.href=url;link.target='_blank';link.rel='noopener noreferrer';
+        item.append(link);sourceList.append(item);
+    }
+    const effects=el('a','Pixabay Sound Effects');
+    effects.href='https://pixabay.com/sound-effects/';
+    effects.target='_blank';effects.rel='noopener noreferrer';
+    const dismissSources=el('button','Close','secondary');
+    dismissSources.type='button';
+    dismissSources.onclick=()=>announcementSources.close();
+    announcementSources.append(el('h3','Source Recommendations'),el('h4','Text to speech'),sourceList,
+        el('h4','Sound effects'),effects,dismissSources);
+    controls.append(announcementSources);
+
     function timelineEditor(fields,saved){
         const section=el('fieldset',undefined,'profile-background profile-timeline');
         const toggleLabel=el('label',undefined,'host-inline-toggle');
@@ -877,7 +1037,8 @@ function initializeHostDesk() {
         let nextEntryId=0;
         const actionTypes={open_requests:'Open guest requests',close_requests:'Close guest requests',
                            pause_playback:'Pause playback',resume_playback:'Resume playback',
-                           play_track:'Play designated track',speak_announcement:'Text-to-speech announcement'};
+                           play_track:'Play designated track',speak_announcement:'Text-to-speech announcement',
+                           upload_announcement:'Upload announcement',reuse_announcement:'Reuse announcement'};
         function updateOrder(){
             for(const [index,row] of rows.entries()){
                 row.heading.textContent='Action '+(index+1);
@@ -919,15 +1080,21 @@ function initializeHostDesk() {
             up.type=down.type=remove.type='button';
             const trackMedia=timelineTrackControls(entry);
             const speechMedia=timelineSpeechControls(entry);
+            const uploadMedia=timelineAnnouncementFile(entry.action==='upload_announcement'?entry:{},false);
+            const reuseMedia=timelineAnnouncementFile(entry.action==='reuse_announcement'?entry:{},true);
+            const media={play_track:trackMedia,speak_announcement:speechMedia,
+                         upload_announcement:uploadMedia,reuse_announcement:reuseMedia};
             action.onchange=()=>{
-                trackMedia.wrapper.hidden=action.value!=='play_track';
-                speechMedia.wrapper.hidden=action.value!=='speak_announcement';
+                for(const [key,panel] of Object.entries(media)){
+                    panel.wrapper.hidden=action.value!==key;
+                    if(panel.wrapper.hidden)panel.wrapper.querySelector('audio')?.pause();
+                }
                 if(speechMedia.wrapper.hidden)window.speechSynthesis?.cancel();
             };
             action.onchange();
             const item={row,heading,up,down,read:()=>({
                 time:time.value,action:action.value,name:name.value,description:description.value,
-                ...(action.value==='play_track'?trackMedia.read():action.value==='speak_announcement'?speechMedia.read():{})
+                ...media[action.value]?.read()
             })};
             function move(offset){
                 const index=rows.indexOf(item);
@@ -942,13 +1109,14 @@ function initializeHostDesk() {
             down.onclick=()=>move(1);
             remove.onclick=()=>{
                 if(action.value==='speak_announcement')window.speechSynthesis?.cancel();
+                row.querySelectorAll('audio').forEach(audio=>audio.pause());
                 rows.splice(rows.indexOf(item),1);
                 row.remove();
                 updateOrder();
                 add.focus();
             };
             buttons.append(up,down,remove);
-            row.append(heading,inputs,trackMedia.wrapper,speechMedia.wrapper,buttons);
+            row.append(heading,inputs,...Object.values(media).map(panel=>panel.wrapper),buttons);
             rows.push(item);
             list.append(row);
             updateOrder();
@@ -958,7 +1126,10 @@ function initializeHostDesk() {
         add.onclick=()=>appendAction().focus();
         enabled.onchange=()=>{
             editor.hidden=!enabled.checked;
-            if(editor.hidden)window.speechSynthesis?.cancel();
+            if(editor.hidden){
+                window.speechSynthesis?.cancel();
+                editor.querySelectorAll('audio').forEach(audio=>audio.pause());
+            }
         };
         enabled.onchange();
         editor.append(el('p','Entries are saved as a draft. Leave the time blank for a manual action. Automatic execution is planned for a later update.','muted'),list,add);

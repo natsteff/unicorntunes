@@ -67,7 +67,7 @@ def search_options(query):
     return ' '.join(parts), title.casefold() if exact else None
 
 
-class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
+class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures, announcement_audio.AnnouncementPlayback):
     def __init__(self, data=f.DATA, api=None):
         self.data, self.api = data, api or f.Spotify(data)
         data.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -352,6 +352,8 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
             return
         self.next_poll = time.monotonic() + (1 if time.monotonic() < self.quick_poll_until else 5 if self.enabled else 20)
         try:
+            if self.poll_announcement():
+                return
             if self.local_active:
                 self.poll_local()
                 return
@@ -641,6 +643,8 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
         return False
 
     def start_session(self, device, accepting, *, local_status=None, gathering_background=False, devices=None):
+        if self.announcement_session and self.announcement_session.active:
+            raise f.Failure('Wait for the current announcement to finish.')
         if self.library_writes_running(device):
             raise f.Failure('Wait for the local library operation to finish before starting playback on this player.')
         if self.startup_pending:
@@ -678,6 +682,7 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
             status = local_status if local_status is not None else provider.call('status')
             if status.get('state') in ('play', 'pause'):
                 raise f.Failure('MPD is active outside this session. Stop it before starting Spotify.')
+        self.prepare_session_announcements(device, provider)
         seed_local = next((r for r in self.queue('') if r['state']=='waiting'), None)
         current = self.api.call('/me/player') if seed_local and seed_local['uri'].startswith('local:') else None
         if current is not None and not current.get('is_playing'):
@@ -1048,6 +1053,14 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
             return {'ok': True}
         if route.startswith('/api/host/') and not session['host']:
             raise PermissionError('Host access required.')
+        if self.announcement_session and self.announcement_session.active and route in (
+            '/api/host/start', '/api/host/gathering', '/api/host/stop', '/api/host/pause', '/api/host/resume',
+            '/api/host/skip', '/api/host/clear-queue', '/api/host/end-session', '/api/host/settings',
+            '/api/host/player-restart', '/api/host/reconcile',
+        ):
+            raise f.Failure('Wait for the current announcement to finish.')
+        if route == '/api/host/announcement-play':
+            return self.start_announcement(body)
         if route in ('/api/host/saved-player/hide', '/api/host/saved-player/restore', '/api/host/saved-player/delete'):
             return self.change_saved_player(body.get('device'), route.rsplit('/', 1)[-1], body.get('confirm'))
         if route == '/api/host/shutdown-shortcut/revoke':
@@ -1399,7 +1412,15 @@ def handler(app):
                     if post:
                         if self.headers.get('X-FoxTunes-CSRF') != session['csrf']:
                             raise PermissionError('Your session changed. Reload this page and try again.')
-                        if parsed.path == '/api/host/local-library-upload':
+                        if parsed.path == '/api/host/announcement-upload':
+                            if not session['host']:
+                                raise PermissionError('Host access required.')
+                            length = int(self.headers.get('Content-Length', 0))
+                            if (self.headers.get('Content-Type') != 'application/octet-stream'
+                                    or not 0 < length <= announcement_audio.MAX_AUDIO_BYTES):
+                                raise f.Failure('Upload an MP3 up to 2 MiB.')
+                            app.limit('announcement-upload', 24)
+                        elif parsed.path == '/api/host/local-library-upload':
                             if not session['host']:
                                 raise PermissionError('Host access required.')
                             params = parse_qs(parsed.query)
@@ -1520,11 +1541,19 @@ def handler(app):
                             ], 'discovery_error': discovery_error}
                         else:
                             raise LookupError('Not found.')
-                    if not post or parsed.path not in ('/api/host/local-library-upload', '/api/host/announcement-generate'):
+                    if not post or parsed.path not in ('/api/host/local-library-upload', '/api/host/announcement-generate',
+                                                       '/api/host/announcement-upload'):
                         self.respond(200, payload, cookie=sid)
                         return
                 if parsed.path == '/api/host/announcement-generate':
                     self.respond(200, announcement_audio.prepare(app.data, voice, text.strip()), cookie=sid)
+                    return
+                if parsed.path == '/api/host/announcement-upload':
+                    self.connection.settimeout(15)
+                    audio = self.rfile.read(length)
+                    if len(audio) != length:
+                        raise f.Failure('The announcement upload was interrupted.')
+                    self.respond(200, announcement_audio.upload(app.data, audio), cookie=sid)
                     return
                 if not app.library_upload_receiving.acquire(blocking=False):
                     raise f.Failure('Wait for the current upload to finish.')
@@ -1648,6 +1677,7 @@ def main():
         stop.set()
         server.server_close()
         thread.join(timeout=20)
+        app.retire_session_announcements()
         app.db.close()
 
 

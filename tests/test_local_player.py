@@ -651,3 +651,29 @@ class LocalPlayerTests(unittest.TestCase):
         # Validate before any command reaches the socket.
         with self.assertRaises(ValueError):mpd.command('addid','file\nstop')
         self.assertEqual(mpd.file.getvalue(),b'')
+
+    def test_announcement_cache_is_private_to_the_player_session(self):
+        import hashlib
+        from library_agent import inventory
+        audio = b'ID3test'
+        digest = hashlib.sha256(audio).hexdigest()
+        session = 'b'*24
+        uri = '__unicorntunes_normalized/announcements/' + session + '/' + digest + '.mp3'
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            mpd = Mock()
+            def command(name, *args):
+                if name in ('find', 'listallinfo'):
+                    return [('file',uri)] if (root / uri).exists() else []
+                if name == 'status':
+                    return [('state','stop')]
+                return []
+            mpd.command.side_effect = command
+            request = {'action':'announcement_stage', 'session':session, 'id':digest,'size':len(audio)}
+            with patch('local_loudness.paths', return_value=(root,root/'state')):
+                self.assertTrue(mpd_agent.execute(mpd, request, io.BytesIO(audio))['ready'])
+                self.assertEqual((root / uri).read_bytes(), audio)
+                self.assertEqual(mpd_agent.library(mpd), [])
+                self.assertEqual(inventory(root, root/'state')['files'], {})
+                mpd_agent.execute(mpd, {'action':'announcement_cleanup', 'session':session})
+                self.assertFalse((root / uri).exists())

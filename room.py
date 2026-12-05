@@ -17,10 +17,10 @@ from request_history import RequestHistory
 
 SHY = '<Shy guy - name not provided>'
 TIMELINE_ACTIONS = {'open_requests', 'close_requests', 'pause_playback', 'resume_playback',
-                    'play_track', 'speak_announcement'}
+                    'play_track', 'speak_announcement', 'upload_announcement', 'reuse_announcement'}
 
 
-def timeline_settings(value, data, enabled_voices, previous_entries):
+def timeline_settings(value, data, enabled_voices, previous_entries, library):
     from local_player import LOCAL
 
     if not isinstance(value, dict) or type(value.get('enabled')) is not bool:
@@ -69,6 +69,21 @@ def timeline_settings(value, data, enabled_voices, previous_entries):
                         or not announcement_audio.audio_path(data, approved).is_file()):
                     raise f.Failure(f'Generate and approve audio for the current text and voice in Timeline action {number}.')
                 settings['audio_id'] = approved
+        elif action in ('upload_announcement', 'reuse_announcement'):
+            identifier = entry.get('audio_id')
+            title = entry.get('audio_title')
+            try:
+                available = announcement_audio.audio_path(data, identifier).is_file()
+            except LookupError:
+                available = False
+            prior = any(item.get('audio_id') == identifier and item.get('action') == action for item in previous_entries)
+            if (not available and not prior) or (action == 'reuse_announcement' and identifier not in library and not prior):
+                raise f.Failure(f'Choose an available MP3 for Timeline action {number}.')
+            if not isinstance(title, str) or not 1 <= len(title.strip()) <= 200:
+                raise f.Failure(f'Enter an announcement title for Timeline action {number}.')
+            if action == 'upload_announcement' and entry.get('save_to_library') is True:
+                library[identifier] = title.strip()
+            settings.update(audio_id=identifier, audio_title=title.strip())
         saved.append(settings)
     return dict(enabled=value['enabled'], entries=saved)
 
@@ -296,6 +311,7 @@ class RoomFeatures(RequestHistory):
         identifier = body.get('id', '')
         if not isinstance(identifier, str) or (identifier and identifier not in profiles):
             raise f.Failure('That gathering profile no longer exists.')
+        library = self.meta('announcement_library', {})
         if body.get('remove') is True:
             if not identifier:
                 raise f.Failure('Choose a gathering profile to delete.')
@@ -327,7 +343,7 @@ class RoomFeatures(RequestHistory):
                 # editing an existing profile can.
                 source = profiles.get(body.get('clone_from', ''), {}) if isinstance(body.get('clone_from'), str) else {}
                 previous_entries = timeline['entries'] if identifier else source.get('timeline', {}).get('entries', [])
-                timeline = timeline_settings(body['timeline'], self.data, self.announcement_voices(), previous_entries)
+                timeline = timeline_settings(body['timeline'], self.data, self.announcement_voices(), previous_entries, library)
             identifier = identifier or secrets.token_hex(12)
             profiles[identifier] = {
                 'name': name, 'uri': uri, 'background_name': background_name,
@@ -336,7 +352,10 @@ class RoomFeatures(RequestHistory):
                 'guest_controls': {key: visibility.get(key, True) for key in GUEST_CONTROLS},
                 'timeline': timeline,
             }
-        self.set_meta('gathering_profiles', profiles)
+        with self.db:
+            self.db.executemany('INSERT OR REPLACE INTO room_meta VALUES(?,?)', [
+                ('gathering_profiles', json.dumps(profiles)), ('announcement_library', json.dumps(library)),
+            ])
         return {'id': identifier}
 
     def begin_gathering(self, body):
@@ -369,6 +388,7 @@ class RoomFeatures(RequestHistory):
             self.db.execute("UPDATE songs SET state='removed',detail='Archived by new gathering' WHERE state='waiting'")
             self.db.executemany('INSERT OR REPLACE INTO room_meta VALUES(?,?)',
                                 [(key, json.dumps(value)) for key, value in meta.items()])
+        self.retire_session_announcements()
         self.spotify_request_verification = None
         self.enabled = False
         self.idle_ready = False
@@ -772,6 +792,8 @@ class RoomFeatures(RequestHistory):
                     'catalog': announcement_audio.catalog(), 'enabled': self.announcement_voices(),
                     'google_configured': announcement_audio.configured(),
                 } if host else {},
+                'announcement_library': self.meta('announcement_library', {}) if host else {},
+                'announcement_playback': self.announcement_state() if host else {},
                 'active_gathering': self.meta('active_gathering_profile', {}) if host else {},
                 'guest_controls': self.gathering_guest_controls(),
                 'waiting_request_limit': self.waiting_request_limit(),

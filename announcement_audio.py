@@ -6,7 +6,11 @@ import json
 import os
 import re
 import tempfile
-from threading import Lock
+import time
+from datetime import datetime
+from secrets import token_hex
+from threading import Event, Lock, Thread
+from zoneinfo import ZoneInfo
 
 from foxtunes import Failure
 
@@ -47,6 +51,33 @@ def audio_path(data, identifier):
     return data / 'announcement-audio' / (identifier + '.mp3')
 
 
+def is_mp3(audio):
+    return bool(audio and len(audio) <= MAX_AUDIO_BYTES and (
+        audio.startswith(b'ID3') or (len(audio) >= 2 and audio[0] == 255 and audio[1] & 224 == 224)
+    ))
+
+
+def store(data, identifier, audio):
+    path = audio_path(data, identifier)
+    path.parent.mkdir(mode=0o700, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as pending:
+        try:
+            pending.write(audio)
+            pending.close()
+            os.replace(pending.name, path)
+        finally:
+            if os.path.exists(pending.name):
+                os.unlink(pending.name)
+
+
+def upload(data, audio):
+    if not is_mp3(audio):
+        raise Failure('Choose an MP3 announcement up to 2 MiB.')
+    identifier = hashlib.sha256(audio).hexdigest()
+    store(data, identifier, audio)
+    return {'audio_id': identifier}
+
+
 def google_mp3(text, language, cloud_voice):
     import google.auth
     from google.auth.exceptions import GoogleAuthError
@@ -71,9 +102,7 @@ def google_mp3(text, language, cloud_voice):
         audio = base64.b64decode(json.loads(raw)['audioContent'], validate=True)
     except (GoogleAuthError, RequestException, KeyError, TypeError, ValueError, binascii.Error) as error:
         raise Failure('Google Cloud could not generate the announcement. Check the Docker credentials and connection.') from error
-    if not audio or len(audio) > MAX_AUDIO_BYTES or not (
-        audio.startswith(b'ID3') or (len(audio) >= 2 and audio[0] == 255 and audio[1] & 224 == 224)
-    ):
+    if not is_mp3(audio):
         raise Failure('Google Cloud did not return a supported MP3.')
     return audio
 
@@ -92,16 +121,205 @@ def prepare(data, voice, text):
         raise Failure('An announcement is being generated. Try again when it finishes.')
     try:
         if not path.is_file():
-            audio = google_mp3(text, language, cloud_voice)
-            path.parent.mkdir(mode=0o700, exist_ok=True)
-            with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as pending:
-                try:
-                    pending.write(audio)
-                    pending.close()
-                    os.replace(pending.name, path)
-                finally:
-                    if os.path.exists(pending.name):
-                        os.unlink(pending.name)
+            store(data, identifier, google_mp3(text, language, cloud_voice))
         return {'audio_id': identifier}
     finally:
         generation_lock.release()
+
+
+class AnnouncementSession:
+    def __init__(self, data, device, gathering, provider, entries, now):
+        self.token = token_hex(12)
+        self.device, self.gathering, self.provider = device, gathering, provider
+        self.cancelled, self.immediate_done = Event(), Event()
+        self.entries = {index:entry for index, entry in entries}
+        self.states = {index:'Waiting to transfer' for index in self.entries}
+        self.ready = {}
+        self.immediate = {index for index, entry in entries if entry.get('time') == now}
+        self.active = None
+        Thread(target=self.transfer, args=(data, entries), daemon=True).start()
+
+    def transfer(self, data, entries):
+        transferred = set()
+        try:
+            for index, entry in entries:
+                if self.cancelled.is_set():
+                    break
+                if not any(self.states[key] == 'Waiting to transfer' for key in self.immediate):
+                    self.immediate_done.set()
+                try:
+                    if not self.provider or not self.provider.config.get('enabled'):
+                        raise Failure('This player has no linked MPD helper.')
+                    path = audio_path(data, entry.get('audio_id'))
+                    with path.open('rb') as stream:
+                        audio = stream.read(MAX_AUDIO_BYTES + 1)
+                    if not is_mp3(audio):
+                        raise Failure('The saved MP3 is invalid or too large.')
+                    digest = hashlib.sha256(audio).hexdigest()
+                    if digest not in transferred:
+                        result = self.provider.call('announcement_stage', session=self.token, id=digest,
+                                                    size=len(audio), audio=audio)
+                        if result.get('ready') is not True:
+                            raise Failure('The player did not verify the announcement.')
+                        transferred.add(digest)
+                    self.ready[index] = digest
+                    self.states[index] = 'Ready on the player'
+                except (LookupError, FileNotFoundError):
+                    self.states[index] = 'Skipped: the saved announcement is missing.'
+                except (Failure, OSError) as error:
+                    message = str(error)
+                    if 'Unknown action' in message:
+                        message = 'Update the MPD helper to play announcements.'
+                    self.states[index] = 'Skipped: ' + message
+            self.immediate_done.set()
+            if self.provider and self.provider.config.get('enabled'):
+                self.cancelled.wait()
+        finally:
+            self.immediate_done.set()
+            if self.provider and self.provider.config.get('enabled'):
+                try:
+                    self.provider.call('announcement_cleanup', session=self.token)
+                except Failure:
+                    pass
+
+
+class AnnouncementPlayback:
+    announcement_session = None
+    announcement_notice = ''
+
+    def prepare_session_announcements(self, device, provider):
+        profile = self.meta('active_gathering_profile', {})
+        timeline = profile.get('timeline', {})
+        entries = [(index, entry) for index, entry in enumerate(timeline.get('entries', []))
+                   if entry.get('action') in ('upload_announcement','reuse_announcement','speak_announcement')]
+        if not timeline.get('enabled'):
+            entries = []
+        gathering = self.meta('gathering')
+        previous = self.announcement_session
+        if (previous and previous.device == device and previous.gathering == gathering
+                and previous.provider is provider):
+            return
+        self.retire_session_announcements()
+        self.announcement_notice = ''
+        if not entries:
+            return
+        now = datetime.now(ZoneInfo(self.room['timezone'])).strftime('%H:%M')
+        # Same-minute cues are immediate. Future timed clips and manual
+        # entries follow in chronological and explicit editor order.
+        entries.sort(key=lambda row: (row[1].get('time','') != now, row[1].get('time') or '99:99', row[0]))
+        session = AnnouncementSession(self.data, device, gathering, provider, entries, now)
+        self.announcement_session = session
+        if session.immediate and not session.immediate_done.wait(7):
+            self.announcement_notice = 'Session started while an immediate announcement was still transferring. Skip it if it is unavailable when needed.'
+
+    def retire_session_announcements(self):
+        session = self.announcement_session
+        if session:
+            session.cancelled.set()
+            self.announcement_session = None
+
+    def announcement_state(self):
+        session = self.announcement_session
+        return {'device': session.device, 'gathering': session.gathering, 'entries': dict(session.states),
+                'playing': bool(session.active), 'notice':self.announcement_notice} if session else {}
+
+    def start_announcement(self, body):
+        session, index = self.announcement_session, body.get('index')
+        if (not session or not self.enabled or self.startup_pending or session.active or type(index) is not int
+                or body.get('device') != self.device or self.device != session.device
+                or body.get('gathering') != session.gathering or session.gathering != self.meta('gathering')
+                or index not in session.entries):
+            raise Failure('Start the intended gathering and player before running an announcement.')
+        identifier = session.ready.get(index)
+        if session.provider and session.provider is not self.linked_player(session.device):
+            raise Failure('The player connection changed. Restart the session to prepare its announcements again.')
+        if not identifier:
+            self.announcement_notice = 'Announcement skipped. ' + session.states[index]
+            return {'notice': self.announcement_notice}
+        if self.local_active or self.library_writes_running(session.device):
+            raise Failure('Wait for the current local playback or library operation.')
+        expected = {'session':session.token, 'id':identifier}
+        ready = session.provider.call('announcement_ready', **expected)
+        if not ready.get('ready'):
+            session.states[index] = 'Skipped: the player copy is missing.'
+            self.announcement_notice = session.states[index]
+            return {'notice': self.announcement_notice}
+        if not ready.get('idle'):
+            raise Failure('MPD is already playing on this player.')
+        spotify = self.api.call('/me/player')
+        if (spotify.get('device') or {}).get('id') != session.device:
+            raise Failure('Spotify is no longer on the session player.')
+        uri = (spotify.get('item') or {}).get('uri')
+        playing = bool(spotify.get('is_playing'))
+        if playing and not uri:
+            raise Failure('Spotify did not identify the current track.')
+        session.active = dict(expected, resume=uri if playing else None, deadline=time.monotonic()+90,
+                              attempt=False, song_id=None)
+        try:
+            if playing:
+                self.api.call('/me/player/pause', 'PUT', params={'device_id':session.device})
+                for _ in range(4):
+                    observed = self.api.call('/me/player')
+                    if (observed.get('device') or {}).get('id') != session.device or (observed.get('item') or {}).get('uri') != uri:
+                        raise Failure('Spotify changed while preparing the announcement.')
+                    if observed.get('is_playing') is False:
+                        break
+                    time.sleep(.25)
+                else:
+                    raise Failure('Spotify pause could not be confirmed.')
+            session.active['attempt'] = True
+            volume = session.provider.config.get('volume',50)
+            started = session.provider.call('announcement_play', volume=volume, **expected)
+            if started.get('song_id') is None:
+                raise Failure('MPD did not identify the announcement.')
+            session.active['song_id'] = str(started['song_id'])
+            self.announcement_notice = 'Announcement started on the session player.'
+        except Failure as error:
+            session.active.update(failure=str(error), deadline=time.monotonic()+8)
+            self.announcement_notice = 'Announcement skipped. Checking playback recovery.'
+        self.request_playback_refresh()
+        return {'notice':self.announcement_notice}
+
+    def poll_announcement(self):
+        session = self.announcement_session
+        if not session or not session.active:
+            return False
+        self.next_poll = time.monotonic()+1
+        cue = session.active
+        try:
+            if cue['attempt']:
+                expected = {key:cue[key] for key in ('session','id','song_id')}
+                expired = time.monotonic() >= cue['deadline']
+                status = session.provider.call('announcement_stop' if expired or cue.get('failure') else
+                                               'announcement_status', **expected)
+                if status.get('state') in ('play','pause'):
+                    if not status.get('owned'):
+                        raise Failure('MPD ownership changed. Check the player before resuming Spotify.')
+                    return True
+                if status.get('state') != 'stop':
+                    raise Failure('MPD did not confirm that playback ended.')
+                if expired or status.get('error'):
+                    cue.setdefault('failure', 'MPD did not finish the announcement normally.')
+            if cue['resume']:
+                spotify = self.api.call('/me/player')
+                if ((spotify.get('device') or {}).get('id') != session.device
+                        or (spotify.get('item') or {}).get('uri') != cue['resume']):
+                    raise Failure('Spotify moved or changed tracks. Automatic resume was skipped.')
+                if spotify.get('is_playing') is False:
+                    if not cue.get('resume_requested'):
+                        self.api.call('/me/player/play', 'PUT', params={'device_id':session.device})
+                        cue['resume_requested'] = time.monotonic()
+                    if time.monotonic() - cue['resume_requested'] < 8:
+                        return True
+                    raise Failure('Spotify did not confirm it resumed.')
+                if spotify.get('is_playing') is not True:
+                    raise Failure('Spotify’s playback state could not be verified.')
+            self.announcement_notice = ('Announcement skipped. '+cue['failure'] if cue.get('failure')
+                                        else 'Announcement finished.' + (' Spotify is playing.' if cue['resume'] else ''))
+        except Failure as error:
+            self.announcement_notice = str(error)
+            self.enabled = False
+            self.reason = self.announcement_notice
+        session.active = None
+        self.request_playback_refresh()
+        return True

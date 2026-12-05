@@ -6,6 +6,20 @@ The host desk tests the connection and indexes the library. Guests can search Sp
 
 First follow [the playback-device setup guide](SOLOIST_DEVICE_SETUP.md) to install MPD and create `unicorntunes-local.service`. Upload music under `$HOME/Music/UnicornTunes` on the playback device.
 
+## Timeline announcements
+
+For announcements, update the restricted MPD helper on each linked player from the
+source for your deployed release. Run `bash deploy/update-local-agent.sh` as the
+audio user. Existing SSH keys and MPD services stay in place.
+
+In **Gathering Setup**, choose **Upload announcement** to attach an MP3 to a
+profile or **Reuse announcement** to select one from the announcement library.
+Start that gathering on a linked player in **Playback**. The server transfers
+temporary copies and confirms that MPD has indexed them. The **Test announcements
+on the session player** section in Gathering Setup shows each clip’s status and
+lets you test one over the existing Spotify audio. The configured times order
+transfers. Automatic Timeline execution is a separate feature.
+
 ## 1. Create a dedicated key on the Docker server
 
 From the directory containing your Compose file, create the key once and reuse its public half for each managed player. `foxtunes` is the service name in the shipped Compose file. If your Compose file uses a different service name, substitute it below.

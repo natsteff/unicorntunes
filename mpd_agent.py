@@ -3,11 +3,14 @@
 import base64
 import hashlib
 import json
+import os
 import re
 import shutil
 import socket
 import subprocess
 import sys
+import tempfile
+import time
 from pathlib import Path, PurePosixPath
 
 
@@ -100,10 +103,98 @@ def image_type(raw):
 
 MAINTENANCE_ACTIONS = ('soloist_update_status', 'soloist_update_check', 'soloist_update_stage', 'soloist_update_apply')
 OUTPUT_ACTIONS = ('output_volume_status', 'output_volume_set')
+ANNOUNCEMENT_ACTIONS = ('announcement_stage', 'announcement_ready', 'announcement_play',
+                        'announcement_status', 'announcement_stop', 'announcement_cleanup')
+ANNOUNCEMENT_LIMIT = 2 * 1024 * 1024
 
 
-def execute(mpd,request):
+def announcement(mpd, request, stream):
+    import local_loudness as loudness
+
+    action = request['action']
+    session = request.get('session', '')
+    identifier = request.get('id', '')
+    if not isinstance(session, str) or not re.fullmatch(r'[a-f0-9]{24}', session):
+        raise ValueError('Invalid announcement session.')
+    if action != 'announcement_cleanup' and (not isinstance(identifier, str) or not re.fullmatch(r'[a-f0-9]{64}', identifier)):
+        raise ValueError('Invalid announcement ID.')
+    root, _ = loudness.paths()
+    relative = PurePosixPath(loudness.CACHE_FOLDER, 'announcements', session)
+    directory = root.joinpath(*relative.parts)
+    if any(root.joinpath(*relative.parts[:n]).is_symlink() for n in range(1, len(relative.parts)+1)):
+        raise ValueError('The announcement cache cannot be a symbolic link.')
+    file = directory / (identifier + '.mp3')
+    uri = (relative / file.name).as_posix()
+    if file.is_symlink():
+        raise ValueError('The announcement file cannot be a symbolic link.')
+
+    if action == 'announcement_stage':
+        size = request.get('size')
+        if type(size) is not int or not 0 < size <= ANNOUNCEMENT_LIMIT or stream is None:
+            raise ValueError('Invalid announcement size.')
+        audio = stream.read(size + 1)
+        if len(audio) != size or hashlib.sha256(audio).hexdigest() != identifier:
+            raise ValueError('Announcement transfer did not match its checksum.')
+        directory.mkdir(parents=True, mode=0o700, exist_ok=True)
+        current_file = dict(mpd.command('currentsong')).get('file', '')
+        for orphan in directory.parent.iterdir():
+            if (orphan != directory and re.fullmatch(r'[a-f0-9]{24}', orphan.name) and
+                    not orphan.is_symlink() and orphan.is_dir() and time.time() - orphan.stat().st_mtime > 86400
+                    and not current_file.startswith((relative.parent / orphan.name).as_posix() + '/')):
+                shutil.rmtree(orphan)
+                mpd.command('update', relative.parent.as_posix())
+        with tempfile.NamedTemporaryFile(dir=directory, delete=False) as pending:
+            try:
+                pending.write(audio)
+                pending.close()
+                os.replace(pending.name, file)
+            finally:
+                if os.path.exists(pending.name):
+                    os.unlink(pending.name)
+        mpd.command('update', uri)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            if dict(mpd.command('find', 'file', uri)).get('file') == uri:
+                return {'ready': True}
+            time.sleep(.2)
+        raise ValueError('MPD could not index the temporary announcement.')
+
+    status = dict(mpd.command('status'))
+    current = dict(mpd.command('currentsong'))
+    if action == 'announcement_cleanup':
+        if status.get('state') in ('play','pause') and current.get('file','').startswith(relative.as_posix() + '/'):
+            raise ValueError('The announcement is still active.')
+        if directory.is_dir():
+            shutil.rmtree(directory)
+            mpd.command('update', relative.parent.as_posix())
+        return {'ok':True}
+    if action in ('announcement_ready','announcement_play'):
+        ready = file.is_file() and dict(mpd.command('find','file',uri)).get('file') == uri
+        if action == 'announcement_ready':
+            return {'ready':ready, 'idle':status.get('state')=='stop'}
+        if not ready or status.get('state') != 'stop':
+            raise ValueError('MPD is busy or the announcement is unavailable.')
+        volume = request.get('volume')
+        if type(volume) is not int or not 0 <= volume <= 100:
+            raise ValueError('Invalid announcement volume.')
+        mpd.command('clear')
+        for setting, value in [('repeat',0),('random',0),('single',1),('setvol',volume)]:
+            mpd.command(setting,value)
+        mpd.command('replay_gain_mode','off')
+        song_id = dict(mpd.command('addid',uri))['Id']
+        mpd.command('playid',song_id)
+        return {'song_id':song_id}
+    owned = current.get('file') == uri and (request.get('song_id') is None or current.get('Id') == request['song_id'])
+    if action == 'announcement_stop' and owned and status.get('state') in ('play','pause'):
+        mpd.command('stop')
+        status = dict(mpd.command('status'))
+    return {'state':status.get('state'), 'owned':owned, 'error':status.get('error','')}
+
+
+def execute(mpd,request,stream=None):
     action=request.get('action')
+    if action in ANNOUNCEMENT_ACTIONS:
+        return announcement(mpd,request,stream)
     if action == 'power_off':
         # sudoers must allow this exact command, without a password.
         result = subprocess.run(['/usr/bin/sudo', '-n', '/usr/bin/systemd-run', '--on-active=5s',
@@ -161,7 +252,7 @@ def execute(mpd,request):
         import local_loudness as loudness
         matched=loudness.playback_record(uri,status.get('songid'))
         if matched and str(matched.get('volume'))!=str(status.get('volume')):matched=None
-        return {'agent_version':10,'state':status.get('state','stop'),'uri':uri,'song_id':status.get('songid'),
+        return {'agent_version':11,'state':status.get('state','stop'),'uri':uri,'song_id':status.get('songid'),
                 'progress_ms':round(float(status.get('elapsed',0))*1000),
                 'duration_ms':round(float(status.get('duration',0))*1000),'volume':status.get('volume'),
                 'error':status.get('error',''),'normalized':bool(matched),'legacy_copy':bool(normalized),'volume_plan':matched,'updating':bool(status.get('updating_db'))}
@@ -223,7 +314,7 @@ def main():
             result = execute(None,request)
         else:
             with MPD() as mpd:
-                result = execute(mpd,request)
+                result = execute(mpd,request,sys.stdin.buffer) if request.get('action') == 'announcement_stage' else execute(mpd,request)
         print(json.dumps(result))
     except Exception as error:
         print(json.dumps({'error':str(error)[:300]}));return 1
