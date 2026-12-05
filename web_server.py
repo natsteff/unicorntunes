@@ -20,6 +20,7 @@ import time
 from urllib.parse import parse_qs, urlsplit, urlencode
 
 import foxtunes as f
+import announcement_audio
 from room import RoomFeatures
 from local_player import LocalPlayback, RemoteMPD
 from background_playback import BackgroundPlayback
@@ -1080,6 +1081,13 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures):
             return self.diagnostic_report()
         if route == '/api/host/account':
             return self.account_info()
+        if route == '/api/host/announcement-voices':
+            voices = body.get('enabled')
+            if (not isinstance(voices, list) or len(voices) > len(announcement_audio.VOICES)
+                    or any(not isinstance(voice, str) or voice not in announcement_audio.VOICES for voice in voices)):
+                raise f.Failure('Select voices from the Setup list.')
+            self.set_meta('announcement_voices', list(dict.fromkeys(voices)))
+            return {'ok': True}
         if route == '/api/host/timeline-test-request':
             if (not self.device or body.get('device') != self.device
                     or body.get('gathering') != self.meta('gathering') or not self.enabled or self.startup_pending):
@@ -1377,7 +1385,8 @@ def handler(app):
                             return
                         if parsed.path not in ('/api/state', '/api/search', '/api/stats', '/api/playlist-items',
                                 '/api/host/playlists', '/api/host/devices', '/api/host/spotify-login',
-                                '/api/host/qr-flyer.pdf', '/api/host/shared-playlists', '/callback'):
+                                '/api/host/qr-flyer.pdf', '/api/host/shared-playlists', '/callback',
+                                '/api/host/announcement-audio'):
                             raise LookupError('Not found.')
                     elif self.headers.get('Origin') != origin:
                         page = '/host' if parsed.path.startswith('/api/host/') else '/'
@@ -1412,12 +1421,35 @@ def handler(app):
                             body = json.loads(self.rfile.read(length))
                             if not isinstance(body, dict):
                                 raise ValueError('JSON object required.')
-                            payload = app.action(sid, urlsplit(self.path).path, body)
-                            if '_guest_token' in payload:
-                                self.guest_token = payload.pop('_guest_token')
+                            if parsed.path == '/api/host/announcement-generate':
+                                if not session['host']:
+                                    raise PermissionError('Host access required.')
+                                voice, text = body.get('voice'), body.get('announcement')
+                                if not isinstance(voice, str) or voice not in app.announcement_voices():
+                                    raise f.Failure('Select a voice enabled in Setup.')
+                                if not isinstance(text, str) or not text.strip() or len(text) > 500:
+                                    raise f.Failure('Enter up to 500 characters of announcement text.')
+                                app.limit('announcement-generate', 12)
+                            else:
+                                payload = app.action(sid, parsed.path, body)
+                                if '_guest_token' in payload:
+                                    self.guest_token = payload.pop('_guest_token')
                     else:
                         parsed = urlsplit(self.path)
                         query = parse_qs(parsed.query)
+                        if parsed.path == '/api/host/announcement-audio':
+                            if not session['host']:
+                                raise PermissionError('Host access required.')
+                            path = announcement_audio.audio_path(app.data, query.get('id', [''])[0])
+                            try:
+                                with path.open('rb') as stream:
+                                    audio = stream.read(announcement_audio.MAX_AUDIO_BYTES + 1)
+                            except FileNotFoundError as error:
+                                raise LookupError('Announcement audio not found.') from error
+                            if not 0 < len(audio) <= announcement_audio.MAX_AUDIO_BYTES:
+                                raise LookupError('Announcement audio not found.')
+                            self.respond(200, audio, 'audio/mpeg')
+                            return
                         if parsed.path == '/api/host/shared-playlists':
                             if not session['host']:
                                 raise PermissionError('Host access required.')
@@ -1488,9 +1520,12 @@ def handler(app):
                             ], 'discovery_error': discovery_error}
                         else:
                             raise LookupError('Not found.')
-                    if not post or parsed.path != '/api/host/local-library-upload':
+                    if not post or parsed.path not in ('/api/host/local-library-upload', '/api/host/announcement-generate'):
                         self.respond(200, payload, cookie=sid)
                         return
+                if parsed.path == '/api/host/announcement-generate':
+                    self.respond(200, announcement_audio.prepare(app.data, voice, text.strip()), cookie=sid)
+                    return
                 if not app.library_upload_receiving.acquire(blocking=False):
                     raise f.Failure('Wait for the current upload to finish.')
                 try:

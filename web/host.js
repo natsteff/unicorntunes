@@ -339,6 +339,16 @@ function initializeHostDesk() {
           </ul>
         </div>
         <div class="host-panel-heading"><h3>Setup &amp; troubleshooting</h3><p>Check Spotify authorization and diagnose playback connections.</p></div>
+        <div class="host-card">
+          <h4>Announcement voices</h4>
+          <p>Choose which voices appear in the Timeline and audition them on this device.</p>
+          <form id="host-announcement-form" class="host-settings-form">
+            <div id="host-announcement-voices"></div>
+            <button type="submit" class="secondary">Save available voices</button>
+          </form>
+          <div id="host-announcement-preview"></div>
+          <p id="host-announcement-setup-status" role="status"></p>
+        </div>
         <div class="host-card"><h4>Generate QR Code Flyer</h4><p>Download a 5 × 8.5 inch portrait PDF with the guest address and QR code.</p>
           <div class="buttons"><a href="/api/host/qr-flyer.pdf" download="unicorntunes-qr-flyer.pdf">Color PDF</a><a href="/api/host/qr-flyer.pdf?format=bw" download="unicorntunes-qr-flyer-bw.pdf">Black-and-white PDF</a></div>
         </div>
@@ -453,6 +463,7 @@ function initializeHostDesk() {
         renderVolumeControls(current);
         renderShutdownProgress(current);
         renderStandbyShutdown(current);
+        renderAnnouncementSetup(current.announcement_voices);
         $('host-restrict-playlists').checked=current.restrict_playlists!==false;
         const expiry=current.soloist_expiry_warning;
         $('host-soloist-expiry').hidden=!expiry;
@@ -557,7 +568,7 @@ function initializeHostDesk() {
     $('host-diagnostics-download').onclick=async()=>{const b=$('host-diagnostics-download');b.disabled=true;try{const report=await api('/api/host/diagnostics',{});const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='unicorntunes-diagnostics.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);$('host-diagnostics-status').textContent='Report downloaded. It contains recent diagnostic events; review before sharing.';}catch(error){$('host-diagnostics-status').textContent='Unable to download diagnostics. Sign in and try again.';}finally{b.disabled=false;}};
     const gatheringChoice=$('host-gathering-choice');
     const profileEditor=$('host-profile-editor');
-    let profilesShown='', profileId='', profileBackgroundName='', readProfileRules, readProfileVisibility, readProfileTimeline, profileOpenControl;
+    let profilesShown='', profileId='', profileCloneSource='', profileBackgroundName='', readProfileRules, readProfileVisibility, readProfileTimeline, profileOpenControl;
     gatheringChoice.onchange=()=>renderHostDesk(state,settingsDirty);
     function closeProfile(){
         window.speechSynthesis?.cancel();
@@ -678,6 +689,106 @@ function initializeHostDesk() {
         return {wrapper,read:()=>({track_uri:uri,track_title:title})};
     }
 
+    function voicePicker(label, selected, voices){
+        const wrapper=el('label');
+        const input=el('select');
+        input.setAttribute('aria-label',label);
+        wrapper.append(document.createTextNode(label),input);
+        function update(value=input.value){
+            const catalog=state.announcement_voices?.catalog||[];
+            const options=voices();
+            input.replaceChildren(new Option('Choose a voice',''));
+            for(const item of options)input.add(new Option(item.name+' · '+item.language,item.id));
+            if(value&&!options.some(item=>item.id===value)){
+                const saved=catalog.find(item=>item.id===value);
+                input.add(new Option((saved?.name||value)+' · Disabled in Setup',value));
+            }
+            input.value=value;
+        }
+        update(selected);
+        input.addEventListener('focus',()=>update());
+        return {wrapper,input,update};
+    }
+
+    function browserVoicePreview(picker,text){
+        const buttons=el('div',undefined,'buttons');
+        const preview=el('button','Preview voice','secondary');
+        const stop=el('button','Stop preview','secondary');
+        preview.type=stop.type='button';
+        const status=el('p','Browser preview plays on this device.','muted');
+        status.setAttribute('role','status');
+        const speech=window.speechSynthesis;
+        preview.disabled=!speech||!window.SpeechSynthesisUtterance;
+        stop.disabled=preview.disabled;
+        if(preview.disabled)status.textContent='Voice preview is unavailable in this browser.';
+        preview.onclick=()=>{
+            picker.update();
+            const selected=state.announcement_voices?.catalog?.find(item=>item.id===picker.input.value);
+            if(!selected){status.textContent='Choose a voice to preview.';return;}
+            if(!text.value.trim()){text.focus();return;}
+            const voice=speech.getVoices().find(item=>item.name===selected.name&&
+                item.lang.replaceAll('_','-').toLowerCase()===selected.language.toLowerCase());
+            if(!voice){
+                status.textContent=selected.name+' is unavailable in this browser. Choose another voice or use its generated MP3 when available.';
+                return;
+            }
+            speech.cancel();
+            const sample=new SpeechSynthesisUtterance(text.value.trim());
+            sample.voice=voice;
+            sample.onend=()=>{status.textContent='Voice preview finished.';};
+            sample.onerror=event=>{
+                if(!['canceled','interrupted'].includes(event.error))status.textContent='This voice could not play.';
+            };
+            status.textContent='Playing browser preview…';
+            speech.speak(sample);
+        };
+        stop.onclick=()=>{speech.cancel();status.textContent='Preview stopped.';};
+        buttons.append(preview,stop);
+        return {buttons,status};
+    }
+
+    let announcementSetupRevision='';
+    function renderAnnouncementSetup(config){
+        if(!config?.catalog)return;
+        const revision=JSON.stringify(config);
+        if(revision===announcementSetupRevision)return;
+        announcementSetupRevision=revision;
+        const list=$('host-announcement-voices');
+        list.replaceChildren();
+        for(const item of config.catalog){
+            const label=el('label',undefined,'host-inline-toggle');
+            const input=el('input');
+            input.type='checkbox';
+            input.value=item.id;
+            input.checked=config.enabled.includes(item.id);
+            label.append(input,document.createTextNode(item.name+' · '+item.language));
+            list.append(label);
+        }
+        const container=$('host-announcement-preview');
+        const draft=container.querySelector('textarea')?.value??'Welcome to UnicornTunes. The gathering is about to begin.';
+        const previous=container.querySelector('select')?.value||config.catalog[0]?.id||'';
+        container.replaceChildren();
+        const sample=field(container,'Voice sample text','host-announcement-sample','textarea',draft);
+        sample.maxLength=500;
+        const picker=voicePicker('Preview voice',previous,()=>state.announcement_voices?.catalog||[]);
+        const preview=browserVoicePreview(picker,sample);
+        container.append(picker.wrapper,preview.buttons,preview.status);
+    }
+
+    $('host-announcement-form').onsubmit=async event=>{
+        event.preventDefault();
+        const button=event.currentTarget.querySelector('button');
+        const status=$('host-announcement-setup-status');
+        button.disabled=true;
+        try{
+            const enabled=[...$('host-announcement-voices').querySelectorAll('input:checked')].map(input=>input.value);
+            await api('/api/host/announcement-voices',{enabled});
+            await refresh();
+            status.textContent='Available voices saved.';
+        }catch(error){status.textContent=error.message;}
+        finally{button.disabled=false;}
+    };
+
     function timelineSpeechControls(seed){
         const wrapper=el('div',undefined,'profile-timeline-media');
         const textLabel=el('label','Announcement text');
@@ -685,45 +796,70 @@ function initializeHostDesk() {
         text.maxLength=500;
         text.value=seed.announcement||'';
         textLabel.append(text);
-        const voiceLabel=el('label');
-        const voice=el('select');
-        voice.setAttribute('aria-label','Preview voice');
-        voiceLabel.append(document.createTextNode('Preview voice'),voice);
-        const preview=el('button','Preview voice','secondary');
-        const stop=el('button','Stop preview','secondary');
-        preview.type=stop.type='button';
-        const status=el('p','Preview plays on this device. Available voices depend on your browser and device.','muted');
-        status.setAttribute('role','status');
-        const speech=window.speechSynthesis;
-        function refreshVoices(){
-            const selected=voice.value;
-            voice.replaceChildren(new Option('Device default',''));
-            for(const item of speech?.getVoices()||[])voice.add(new Option(item.name+' · '+item.lang,item.voiceURI));
-            if([...voice.options].some(option=>option.value===selected))voice.value=selected;
-        }
-        refreshVoices();
-        voice.onfocus=refreshVoices;
-        preview.disabled=!speech||!window.SpeechSynthesisUtterance;
-        if(preview.disabled)status.textContent='Voice preview is unavailable in this browser.';
-        preview.onclick=()=>{
-            if(!text.value.trim()){text.focus();return;}
-            speech.cancel();
-            const sample=new SpeechSynthesisUtterance(text.value.trim());
-            const selected=speech.getVoices().find(item=>item.voiceURI===voice.value);
-            if(selected)sample.voice=selected;
-            sample.onend=()=>{status.textContent='Voice preview finished.';};
-            sample.onerror=event=>{
-                if(!['canceled','interrupted'].includes(event.error))status.textContent='This voice could not play. Try another device voice.';
-            };
-            status.textContent='Playing preview on this device…';
-            speech.speak(sample);
+        const enabledVoices=()=>{
+            const config=state.announcement_voices;
+            return config?.catalog.filter(item=>config.enabled.includes(item.id))||[];
         };
-        stop.disabled=preview.disabled;
-        stop.onclick=()=>{speech.cancel();status.textContent='Preview stopped.';};
-        const buttons=el('div',undefined,'buttons');
-        buttons.append(voiceLabel,preview,stop);
-        wrapper.append(textLabel,buttons,status);
-        return {wrapper,read:()=>({announcement:text.value})};
+        const picker=voicePicker('Voice',seed.voice??enabledVoices()[0]?.id??'',enabledVoices);
+        const preview=browserVoicePreview(picker,text);
+        const generate=el('button','Generate MP3','secondary');
+        generate.type='button';
+        const audio=el('audio');
+        audio.controls=true;
+        audio.preload='metadata';
+        const approve=el('input');
+        approve.type='checkbox';
+        const approveLabel=el('label',undefined,'host-inline-toggle');
+        approveLabel.append(approve,document.createTextNode('Approve this MP3'));
+        const status=el('p',undefined,'muted');
+        status.setAttribute('role','status');
+        let audioId=seed.audio_id||'', busy=false;
+        approve.checked=Boolean(audioId);
+        function showAudio(){
+            audio.hidden=approveLabel.hidden=!audioId;
+            if(audioId)audio.src='/api/host/announcement-audio?'+new URLSearchParams({id:audioId});
+            else{audio.removeAttribute('src');audio.load();}
+        }
+        showAudio();
+        function updateGeneration(){
+            const config=state.announcement_voices;
+            const voice=enabledVoices().find(item=>item.id===picker.input.value);
+            generate.disabled=busy||!config?.google_configured||!voice?.cloud_voice;
+            status.textContent=!config?.google_configured?'Configure Google Cloud Text-to-Speech on the Docker server to generate MP3s.':
+                !voice?'Choose a voice enabled in Setup.':
+                !voice.cloud_voice?'This voice is available for browser preview only.':
+                'Google Cloud voice for the MP3: '+voice.cloud_voice+'.';
+        }
+        function clearAudio(){
+            if(!audioId)return;
+            audioId='';
+            approve.checked=false;
+            showAudio();
+        }
+        picker.input.onchange=()=>{clearAudio();updateGeneration();};
+        picker.input.addEventListener('focus',updateGeneration);
+        text.oninput=clearAudio;
+        updateGeneration();
+        generate.onclick=async()=>{
+            const voice=picker.input.value, announcement=text.value.trim();
+            if(!announcement){text.focus();return;}
+            busy=true;
+            generate.disabled=true;
+            status.textContent='Generating MP3…';
+            let result='';
+            try{
+                const prepared=await api('/api/host/announcement-generate',{voice,announcement});
+                if(voice===picker.input.value&&announcement===text.value.trim()){
+                    if(audioId!==prepared.audio_id)approve.checked=false;
+                    audioId=prepared.audio_id;
+                    showAudio();
+                    result='Listen to the generated MP3, then approve it before saving the profile.';
+                }
+            }catch(error){result=error.message;}
+            finally{busy=false;updateGeneration();if(result)status.textContent=result;}
+        };
+        wrapper.append(textLabel,picker.wrapper,generate,status,audio,approveLabel,preview.buttons,preview.status);
+        return {wrapper,read:()=>({announcement:text.value,voice:picker.input.value,audio_id:approve.checked?audioId:''})};
     }
 
     function timelineEditor(fields,saved){
@@ -835,6 +971,7 @@ function initializeHostDesk() {
         const profile=state.gathering_profiles?.[id];
         profileOpenControl=document.activeElement;
         profileId=clone?'':id;
+        profileCloneSource=clone?id:'';
         profileBackgroundName=profile?.background_name||'';
         const fields=$('host-profile-fields');
         fields.replaceChildren();
@@ -919,7 +1056,7 @@ function initializeHostDesk() {
         try{
             await api('/api/host/gathering-profile',{id:profileId,name:$('host-profile-name').value,
                 uri:$('host-profile-uri').value,background_name:profileBackgroundName,rules:readProfileRules(),
-                guest_controls:readProfileVisibility(),timeline:readProfileTimeline()});
+                guest_controls:readProfileVisibility(),timeline:readProfileTimeline(),clone_from:profileCloneSource});
             closeProfile();
             await refresh();
             notify('Gathering profile saved.');

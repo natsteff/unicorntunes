@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 import foxtunes as f
+import announcement_audio
 from request_history import RequestHistory
 
 SHY = '<Shy guy - name not provided>'
@@ -19,7 +20,7 @@ TIMELINE_ACTIONS = {'open_requests', 'close_requests', 'pause_playback', 'resume
                     'play_track', 'speak_announcement'}
 
 
-def timeline_settings(value):
+def timeline_settings(value, data, enabled_voices, previous_entries):
     from local_player import LOCAL
 
     if not isinstance(value, dict) or type(value.get('enabled')) is not bool:
@@ -51,7 +52,23 @@ def timeline_settings(value):
             announcement = entry.get('announcement')
             if not isinstance(announcement, str) or not announcement.strip() or len(announcement) > 500:
                 raise f.Failure(f'Enter announcement text of up to 500 characters for Timeline action {number}.')
-            settings['announcement'] = announcement.strip()
+            text = announcement.strip()
+            settings['announcement'] = text
+            voice, approved = entry.get('voice', ''), entry.get('audio_id', '')
+            if not isinstance(voice, str) or (voice and voice not in announcement_audio.VOICES):
+                raise f.Failure(f'Choose a valid voice for Timeline action {number}.')
+            if voice and voice not in enabled_voices and not any(
+                prior.get('voice') == voice and prior.get('announcement') == text for prior in previous_entries
+            ):
+                raise f.Failure(f'Choose a voice enabled in Setup for Timeline action {number}.')
+            if voice:
+                settings['voice'] = voice
+            if approved:
+                if (not voice or not announcement_audio.VOICES[voice][2]
+                        or approved != announcement_audio.audio_id(voice, text)
+                        or not announcement_audio.audio_path(data, approved).is_file()):
+                    raise f.Failure(f'Generate and approve audio for the current text and voice in Timeline action {number}.')
+                settings['audio_id'] = approved
         saved.append(settings)
     return dict(enabled=value['enabled'], entries=saved)
 
@@ -269,6 +286,9 @@ class RoomFeatures(RequestHistory):
         saved = self.meta('player_blocklists', {}).get(device)
         return saved if saved is not None else {key: self.room[key] for key in BLOCKLISTS}
 
+    def announcement_voices(self):
+        return self.meta('announcement_voices', list(announcement_audio.VOICES))
+
     def save_gathering_profile(self, body):
         from background_playback import context_uri
 
@@ -301,8 +321,13 @@ class RoomFeatures(RequestHistory):
             background_name = str(body.get('background_name') or '').strip()[:200] if uri else ''
             if not background_name and previous.get('uri') == uri:
                 background_name = previous.get('background_name', '')
-            timeline = (timeline_settings(body['timeline']) if 'timeline' in body
-                        else previous.get('timeline', {'enabled': False, 'entries': []}))
+            timeline = previous.get('timeline', {'enabled': False, 'entries': []})
+            if 'timeline' in body:
+                # A clone can retain disabled choices from its source, just as
+                # editing an existing profile can.
+                source = profiles.get(body.get('clone_from', ''), {}) if isinstance(body.get('clone_from'), str) else {}
+                previous_entries = timeline['entries'] if identifier else source.get('timeline', {}).get('entries', [])
+                timeline = timeline_settings(body['timeline'], self.data, self.announcement_voices(), previous_entries)
             identifier = identifier or secrets.token_hex(12)
             profiles[identifier] = {
                 'name': name, 'uri': uri, 'background_name': background_name,
@@ -743,6 +768,10 @@ class RoomFeatures(RequestHistory):
                                   for p in [self.primary_local, *self.additional_locals.values()] if p.config.get('device')} if host else {},
                 'room': dict(self.room, **self.gathering_rules()),
                 'gathering_profiles': self.meta('gathering_profiles', {}) if host else {},
+                'announcement_voices': {
+                    'catalog': announcement_audio.catalog(), 'enabled': self.announcement_voices(),
+                    'google_configured': announcement_audio.configured(),
+                } if host else {},
                 'active_gathering': self.meta('active_gathering_profile', {}) if host else {},
                 'guest_controls': self.gathering_guest_controls(),
                 'waiting_request_limit': self.waiting_request_limit(),

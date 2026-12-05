@@ -31,6 +31,34 @@ GHCR package visibility is separate from the public source repository. If the im
 docker login ghcr.io -u YOUR_GITHUB_USERNAME
 ```
 
+### Optional Google Cloud announcement audio
+
+UnicornTunes can prepare Timeline announcement MP3s with Google Cloud Text-to-Speech.
+Enable the API and billing in your Google Cloud project and provide Application
+Default Credentials to the container. With Docker Compose, use a local
+`compose.override.yml` alongside `compose.yml`, substituting the absolute host
+path to your credential configuration:
+
+```yaml
+services:
+  foxtunes:
+    environment:
+      GOOGLE_APPLICATION_CREDENTIALS: /run/secrets/unicorntunes-google-tts.json
+    volumes:
+      - /absolute/path/to/credentials.json:/run/secrets/unicorntunes-google-tts.json:ro
+```
+
+Keep the credential file outside the repository and readable by the container’s
+UID 10001. In Host Desk, enable voices under **Setup & troubleshooting → Announcement
+voices**. In a Timeline announcement, choose a Google voice and select **Generate
+MP3**. Listen to the generated file, approve it, and save the gathering profile.
+Google receives the announcement text when you generate audio. Browser previews
+use the voices available on the host device. The generated MP3 is stored on the
+Docker data volume for review. Player staging and automatic cue playback are
+planned separately.
+
+### Start UnicornTunes
+
 Start the installation from the directory containing `compose.yml` and `.env`:
 
 ```sh

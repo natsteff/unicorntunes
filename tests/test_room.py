@@ -7,9 +7,11 @@ import threading
 import time
 import unittest
 import urllib.request
+from urllib.error import HTTPError
 from unittest.mock import patch
 
 import foxtunes as f
+import announcement_audio
 import web_server as w
 from room import COPY, SHY
 from test_web import FakeSpotify, A, B, C
@@ -486,6 +488,63 @@ class RoomTests(unittest.TestCase):
             with client.open(base+'/display') as response:self.assertEqual(response.status,200)
         finally:
             server.shutdown();server.server_close();thread.join()
+
+    def test_announcement_voice_settings_and_host_only_mp3_preparation(self):
+        server = w.make_server(self.app, port=0)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        base = 'http://127.0.0.1:' + str(server.server_address[1])
+        client = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+        try:
+            with client.open(base + '/api/state') as response:
+                state = json.load(response)
+            self.assertEqual(state['announcement_voices'], {})
+            def post(path, body):
+                request = urllib.request.Request(base + path, data=json.dumps(body).encode(),
+                    headers={'Content-Type': 'application/json', 'Origin': base, 'X-FoxTunes-CSRF': state['csrf']})
+                with client.open(request) as response:
+                    return json.load(response)
+
+            generation = '/api/host/announcement-generate'
+            sample = {'voice':'google-us', 'announcement':'Welcome to Garage.'}
+            with self.assertRaises(HTTPError) as denied:
+                post(generation, sample)
+            self.assertEqual(denied.exception.code, 403)
+            post('/api/host/login', {'password':self.app.password})
+            self.assertEqual(len(self.app.announcement_voices()), 7)
+            post('/api/host/announcement-voices', {'enabled':['google-us', 'samantha']})
+            with self.assertRaises(HTTPError) as unsupported:
+                post(generation, dict(sample, voice='samantha'))
+            self.assertEqual(unsupported.exception.code, 409)
+
+            with patch.object(announcement_audio, 'configured', return_value=True), \
+                    patch.object(announcement_audio, 'google_mp3', return_value=b'ID3test') as synthesize:
+                generated = post(generation, sample)
+                self.assertEqual(post(generation, sample), generated)
+            synthesize.assert_called_once_with(sample['announcement'], 'en-US', 'en-US-Neural2-F')
+            url = base + '/api/host/announcement-audio?id=' + generated['audio_id']
+            with client.open(url) as response:
+                self.assertEqual(response.headers['Content-Type'], 'audio/mpeg')
+                self.assertEqual(response.read(), b'ID3test')
+            with self.assertRaises(HTTPError) as private:
+                urllib.request.urlopen(url)
+            self.assertEqual(private.exception.code, 403)
+
+            entry = dict(sample, action='speak_announcement', time='', name='', description='', **generated)
+            save = '/api/host/gathering-profile'
+            profile = post(save, {'name':'Game Day', 'timeline':{'enabled':True, 'entries':[entry]}})['id']
+            post('/api/host/announcement-voices', {'enabled':['samantha']})
+            post(save, {'id':profile, 'name':'Game Day', 'timeline':{'enabled':True, 'entries':[entry]}})
+            stored = self.app.meta('gathering_profiles')[profile]['timeline']['entries'][0]
+            self.assertEqual(stored, entry)
+            with self.assertRaises(HTTPError) as mismatched:
+                post(save, {'id':profile, 'name':'Game Day', 'timeline':{'enabled':True, 'entries':[
+                    dict(entry, voice='samantha', announcement='Different announcement.')]}})
+            self.assertEqual(mismatched.exception.code, 409)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
 
     def test_migration_backs_up_old_database_and_is_idempotent(self):
         import sqlite3
