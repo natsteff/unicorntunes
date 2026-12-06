@@ -1076,7 +1076,7 @@ class LocalPlayback:
         return result
 
     def end_linked_session(self, device, status=None):
-        if self.announcement_session and self.announcement_session.active:
+        if self.timeline_media_active():
             raise f.Failure('Wait for the current announcement to finish.')
         if self.library_writes_running(device):
             raise f.Failure('Wait for the local library operation before shutting down this player.')
@@ -1096,7 +1096,7 @@ class LocalPlayback:
         return self.finish_session_end(device, progress, shutdown=True)
 
     def end_session(self, device, gathering=None, *, shutdown=None):
-        if self.announcement_session and self.announcement_session.active:
+        if self.timeline_media_active():
             raise f.Failure('Wait for the current announcement to finish.')
         if self.library_writes_running(device):
             raise f.Failure('Wait for the local library operation before ending the session.')
@@ -1815,7 +1815,7 @@ class LocalPlayback:
         self.local_active = None
         self.set_meta('local_active', None)
         self.idle_ready = True
-        if self.enabled:
+        if self.enabled and not self.timeline_boundary and not self.timeline_paused():
             next_row = next((r for r in self.queue('') if r['state']=='waiting'),None)
             if next_row: self.start_idle_request(next_row)
             else: self.restore_background(spotify)

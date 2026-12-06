@@ -201,7 +201,9 @@ class AnnouncementPlayback:
             return
         self.retire_session_announcements()
         self.announcement_notice = ''
-        if not entries:
+        if not entries and not (timeline.get('enabled') and any(
+            entry.get('track_uri','').startswith('local:') for entry in timeline.get('entries', [])
+        )):
             return
         now = datetime.now(ZoneInfo(self.room['timezone'])).strftime('%H:%M')
         # Same-minute cues are immediate. Future timed clips and manual
@@ -223,23 +225,30 @@ class AnnouncementPlayback:
         return {'device': session.device, 'gathering': session.gathering, 'entries': dict(session.states),
                 'playing': bool(session.active), 'notice':self.announcement_notice} if session else {}
 
-    def start_announcement(self, body):
+    def start_announcement(self, body, *, local_uri=None, keep_paused=False, timeline_index=None):
         session, index = self.announcement_session, body.get('index')
         if (not session or not self.enabled or self.startup_pending or session.active or type(index) is not int
                 or body.get('device') != self.device or self.device != session.device
                 or body.get('gathering') != session.gathering or session.gathering != self.meta('gathering')
-                or index not in session.entries):
+                or (not local_uri and index not in session.entries)):
             raise Failure('Start the intended gathering and player before running an announcement.')
         identifier = session.ready.get(index)
         if session.provider and session.provider is not self.linked_player(session.device):
             raise Failure('The player connection changed. Restart the session to prepare its announcements again.')
-        if not identifier:
+        if not identifier and not local_uri:
             self.announcement_notice = 'Announcement skipped. ' + session.states[index]
             return {'notice': self.announcement_notice}
         if self.local_active or self.library_writes_running(session.device):
             raise Failure('Wait for the current local playback or library operation.')
+        if not session.provider or not session.provider.config.get('enabled'):
+            raise Failure('This player has no linked MPD helper.')
         expected = {'session':session.token, 'id':identifier}
-        ready = session.provider.call('announcement_ready', **expected)
+        if local_uri:
+            indexed = not self.player_index_needs_scan(session.provider) and self.indexed_tracks(uri=local_uri).fetchone()
+            status = session.provider.call('status')
+            ready = {'ready':bool(indexed), 'idle':status.get('state')=='stop' and not status.get('error')}
+        else:
+            ready = session.provider.call('announcement_ready', **expected)
         if not ready.get('ready'):
             session.states[index] = 'Skipped: the player copy is missing.'
             self.announcement_notice = session.states[index]
@@ -253,7 +262,10 @@ class AnnouncementPlayback:
         playing = bool(spotify.get('is_playing'))
         if playing and not uri:
             raise Failure('Spotify did not identify the current track.')
-        session.active = dict(expected, resume=uri if playing else None, deadline=time.monotonic()+90,
+        session.active = dict(expected, resume=uri if playing and not keep_paused else None,
+                              recovery=uri if playing else None, local_uri=local_uri,
+                              hold=keep_paused and playing, timeline_index=timeline_index,
+                              deadline=time.monotonic()+(3600 if local_uri else 90),
                               attempt=False, song_id=None)
         try:
             if playing:
@@ -269,13 +281,22 @@ class AnnouncementPlayback:
                     raise Failure('Spotify pause could not be confirmed.')
             session.active['attempt'] = True
             volume = session.provider.config.get('volume',50)
-            started = session.provider.call('announcement_play', volume=volume, **expected)
+            if local_uri:
+                config = session.provider.config
+                normalized = config.get('normalization_enabled', False)
+                started = session.provider.call('play', uri=local_uri,
+                    volume=config.get('normalized_volume',100) if normalized else volume,
+                    normalize=normalized, target=config.get('loudness_target',-14))
+            else:
+                started = session.provider.call('announcement_play', volume=volume, **expected)
             if started.get('song_id') is None:
                 raise Failure('MPD did not identify the announcement.')
             session.active['song_id'] = str(started['song_id'])
             self.announcement_notice = 'Announcement started on the session player.'
         except Failure as error:
             session.active.update(failure=str(error), deadline=time.monotonic()+8)
+            session.active['resume'] = session.active['recovery']
+            session.active['hold'] = False
             self.announcement_notice = 'Announcement skipped. Checking playback recovery.'
         self.request_playback_refresh()
         return {'notice':self.announcement_notice}
@@ -290,8 +311,17 @@ class AnnouncementPlayback:
             if cue['attempt']:
                 expected = {key:cue[key] for key in ('session','id','song_id')}
                 expired = time.monotonic() >= cue['deadline']
-                status = session.provider.call('announcement_stop' if expired or cue.get('failure') else
-                                               'announcement_status', **expected)
+                should_stop = expired or cue.get('failure')
+                if cue['local_uri']:
+                    status = session.provider.call('status')
+                    status['owned'] = (status.get('uri') == cue['local_uri']
+                        and (cue['song_id'] is None or str(status.get('song_id')) == cue['song_id']))
+                    if should_stop and status.get('owned') and status.get('state') in ('play','pause'):
+                        session.provider.call('stop')
+                        status = session.provider.call('status')
+                else:
+                    status = session.provider.call('announcement_stop' if should_stop else
+                                                   'announcement_status', **expected)
                 if status.get('state') in ('play','pause'):
                     if not status.get('owned'):
                         raise Failure('MPD ownership changed. Check the player before resuming Spotify.')
@@ -300,6 +330,10 @@ class AnnouncementPlayback:
                     raise Failure('MPD did not confirm that playback ended.')
                 if expired or status.get('error'):
                     cue.setdefault('failure', 'MPD did not finish the announcement normally.')
+                    cue['resume'] = cue['recovery']
+                    cue['hold'] = False
+            if cue['hold']:
+                self.record_timeline_pause({'device':session.device,'uri':cue['recovery'],'source':'spotify'})
             if cue['resume']:
                 spotify = self.api.call('/me/player')
                 if ((spotify.get('device') or {}).get('id') != session.device
@@ -320,6 +354,8 @@ class AnnouncementPlayback:
             self.announcement_notice = str(error)
             self.enabled = False
             self.reason = self.announcement_notice
+            cue['failure'] = str(error)
+        self.finish_timeline_media(cue['timeline_index'], cue.get('failure',''))
         session.active = None
         self.request_playback_refresh()
         return True

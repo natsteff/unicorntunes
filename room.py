@@ -17,7 +17,8 @@ from request_history import RequestHistory
 
 SHY = '<Shy guy - name not provided>'
 TIMELINE_ACTIONS = {'open_requests', 'close_requests', 'pause_playback', 'resume_playback',
-                    'play_track', 'speak_announcement', 'upload_announcement', 'reuse_announcement'}
+                    'play_track', 'speak_announcement', 'upload_announcement', 'reuse_announcement',
+                    'guest_visibility'}
 
 
 def timeline_settings(value, data, enabled_voices, previous_entries, library):
@@ -41,6 +42,13 @@ def timeline_settings(value, data, enabled_voices, previous_entries, library):
         if not isinstance(name, str) or len(name) > 100 or not isinstance(description, str) or len(description) > 300:
             raise f.Failure(f'Check the name and description for Timeline action {number}.')
         settings = dict(time=when, action=action, name=name.strip(), description=description.strip())
+        timing = entry.get('timing', 'at_time')
+        if timing not in ('at_time', 'after_track'):
+            raise f.Failure(f'Choose a timing option for Timeline action {number}.')
+        if 'timing' in entry or timing != 'at_time':
+            settings['timing'] = timing
+        if action == 'guest_visibility':
+            settings['guest_controls'] = validated_guest_controls(entry.get('guest_controls'))
         if action == 'play_track':
             uri, title = entry.get('track_uri'), entry.get('track_title', '')
             if not isinstance(uri, str) or not (f.TRACK.fullmatch(uri) or LOCAL.fullmatch(uri)):
@@ -105,6 +113,14 @@ DEFAULTS = {'copy': COPY, 'hide_eyebrow': False, 'fair_queue': True, 'theme': ''
 
 GATHERING_RULES = ('fair_queue', 'block_explicit', 'max_minutes', 'repeat_minutes', 'theme', 'theme_searches', 'waiting_limit')
 GUEST_CONTROLS = ('stats', 'search', 'favorites', 'playlists', 'local_files')
+
+
+def validated_guest_controls(visibility):
+    if not isinstance(visibility, dict) or set(visibility) != set(GUEST_CONTROLS) or any(
+        type(value) is not bool for value in visibility.values()
+    ):
+        raise f.Failure('Choose which guest controls to show.')
+    return visibility
 BLOCKLISTS = ('blocked_tracks', 'blocked_artists')
 
 
@@ -285,6 +301,9 @@ class RoomFeatures(RequestHistory):
         return {key: active.get('rules', {}).get(key, self.room[key]) for key in GATHERING_RULES}
 
     def gathering_guest_controls(self):
+        override = self.meta('live_guest_controls', {})
+        if override.get('gathering') == self.meta('gathering'):
+            return override['controls']
         visibility = self.meta('active_gathering_profile', {}).get('guest_controls', {})
         return {key: visibility.get(key, True) for key in GUEST_CONTROLS}
 
@@ -389,6 +408,7 @@ class RoomFeatures(RequestHistory):
             self.db.executemany('INSERT OR REPLACE INTO room_meta VALUES(?,?)',
                                 [(key, json.dumps(value)) for key, value in meta.items()])
         self.retire_session_announcements()
+        self.reset_timeline_runtime()
         self.spotify_request_verification = None
         self.enabled = False
         self.idle_ready = False
@@ -428,7 +448,7 @@ class RoomFeatures(RequestHistory):
             raise f.Failure('This track cannot be requested.')
         if local and not self.local_bound():
             raise f.Failure('The host must enable local playback for this room first.')
-        if not self.accepting:
+        if not self.accepting and not self.sessions.get(sid, {}).get('host'):
             raise f.Failure('The host has paused new requests.')
         favorite = self.db.execute('SELECT metadata FROM favorites WHERE uri=?', (uri,)).fetchone()
         song = self.catalog.get(uri) or (json.loads(favorite[0]) if favorite else self.history_track(uri))
@@ -794,6 +814,7 @@ class RoomFeatures(RequestHistory):
                 } if host else {},
                 'announcement_library': self.meta('announcement_library', {}) if host else {},
                 'announcement_playback': self.announcement_state() if host else {},
+                'timeline_playback': self.timeline_state() if host else {},
                 'active_gathering': self.meta('active_gathering_profile', {}) if host else {},
                 'guest_controls': self.gathering_guest_controls(),
                 'waiting_request_limit': self.waiting_request_limit(),

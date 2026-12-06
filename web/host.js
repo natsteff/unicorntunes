@@ -164,6 +164,14 @@ function initializeHostDesk() {
         <p id="host-background-status" role="status"></p>
         <div id="host-background-warning" class="host-card" hidden><p>No background music selected for this configuration. Choose a playlist to keep music playing after requests run out.</p><button type="button" class="secondary" data-background-pick="player">Choose a playlist</button></div>
         <p id="host-announcement-playback-status" role="status" hidden></p>
+        <details id="host-live-guest" class="host-card" hidden>
+          <summary>Live guest controls</summary>
+          <form id="host-live-guest-form" class="host-settings-form">
+            <div id="host-live-guest-fields"></div>
+            <button type="submit" class="secondary">Apply guest controls</button>
+            <p id="host-live-guest-status" role="status"></p>
+          </form>
+        </details>
         <div class="host-help-links" id="host-playback-shortcuts"><button type="button" class="secondary" data-host-volume>Volume controls</button><button type="button" class="secondary" data-host-go="player">Player settings</button><button type="button" class="secondary" data-host-go="setup">Player setup &amp; connection help</button></div>
         <details class="host-card" id="host-current-gathering-settings">
           <summary>Current gathering settings</summary>
@@ -189,6 +197,11 @@ function initializeHostDesk() {
           <h4>Test announcements on the session player</h4>
           <div id="host-announcement-test-list"></div>
           <p id="host-announcement-test-status" role="status"></p>
+        </section>
+        <section id="host-timeline-run" class="host-card" hidden>
+          <h4>Active Timeline</h4>
+          <div id="host-timeline-run-items"></div>
+          <p id="host-timeline-run-status" role="status"></p>
         </section>
         <section id="host-profile-editor" class="host-card" aria-labelledby="host-profile-title" hidden>
           <div class="sectionhead"><h3 id="host-profile-title">Gathering profile</h3><button type="button" id="host-profile-close" class="secondary">Cancel</button></div>
@@ -471,6 +484,7 @@ function initializeHostDesk() {
         renderStandbyShutdown(current);
         renderAnnouncementSetup(current.announcement_voices);
         renderAnnouncementTests(current);
+        renderLiveTimeline(current);
         $('host-restrict-playlists').checked=current.restrict_playlists!==false;
         const expiry=current.soloist_expiry_warning;
         $('host-soloist-expiry').hidden=!expiry;
@@ -1022,6 +1036,97 @@ function initializeHostDesk() {
         el('h4','Sound effects'),effects,dismissSources);
     controls.append(announcementSources);
 
+    function guestVisibilityFields(wrapper,defaults){
+        const toggles=el('div',undefined,'buttons');
+        const inputs={};
+        for(const [key,label] of Object.entries({stats:'Room stats',search:'Search',favorites:'House Favorites',
+                                                  playlists:'Playlists',local_files:'Browse Local Files'})){
+            const control=el('label',undefined,'host-inline-toggle');
+            const input=el('input');
+            input.type='checkbox';
+            input.checked=defaults?.[key]!==false;
+            inputs[key]=input;
+            control.append(input,document.createTextNode(label));
+            toggles.append(control);
+        }
+        const buttons=el('div',undefined,'buttons');
+        for(const [label,checked] of [['Select all',true],['Deselect all',false]]){
+            const button=el('button',label,'secondary');
+            button.type='button';
+            button.onclick=()=>{
+                Object.values(inputs).forEach(input=>{input.checked=checked;});
+                wrapper.dispatchEvent(new Event('change',{bubbles:true}));
+            };
+            buttons.append(button);
+        }
+        wrapper.append(toggles,buttons);
+        return ()=>Object.fromEntries(Object.entries(inputs).map(([key,input])=>[key,input.checked]));
+    }
+
+    const timelineActions={open_requests:'Open guest requests',close_requests:'Close guest requests',
+        guest_visibility:'Set guest controls',pause_playback:'Pause playback',resume_playback:'Resume playback',
+        play_track:'Play designated track',speak_announcement:'Text-to-speech announcement',
+        upload_announcement:'Upload announcement',reuse_announcement:'Reuse announcement'};
+    let liveGuestRevision='', liveGuestDraft='', readLiveGuest, timelineRunRevision='', timelinePosting=false;
+    const liveGuestFields=$('host-live-guest-fields');
+    liveGuestFields.onchange=()=>{liveGuestDraft=String(state.gathering);};
+    $('host-live-guest-form').onsubmit=async event=>{
+        event.preventDefault();
+        const status=$('host-live-guest-status'),button=event.currentTarget.querySelector('button[type=submit]');
+        button.disabled=true;
+        try{
+            await api('/api/host/live-guest-controls',{gathering:state.gathering,guest_controls:readLiveGuest()});
+            liveGuestDraft='';
+            await refresh();
+            status.textContent='Live guest controls applied.';
+        }catch(error){status.textContent=error.message;}
+        finally{button.disabled=false;}
+    };
+
+    function renderLiveTimeline(current){
+        $('host-live-guest').hidden=!current.active_gathering?.id;
+        const revision=JSON.stringify([current.gathering,current.guest_controls]);
+        if(revision!==liveGuestRevision&&liveGuestDraft!==String(current.gathering)){
+            liveGuestRevision=revision;
+            liveGuestFields.replaceChildren();
+            readLiveGuest=guestVisibilityFields(liveGuestFields,current.guest_controls);
+        }
+        const run=current.timeline_playback, panel=$('host-timeline-run');
+        panel.hidden=!run?.results;
+        if(panel.hidden){timelineRunRevision='';return;}
+        const runRevision=JSON.stringify([run,current.device,timelinePosting]);
+        if(runRevision===timelineRunRevision)return;
+        timelineRunRevision=runRevision;
+        const list=$('host-timeline-run-items');
+        const rows=current.active_gathering.timeline.entries.map((entry,index)=>({entry,index}));
+        rows.sort((a,b)=>(a.entry.time||'99:99').localeCompare(b.entry.time||'99:99')||a.index-b.index);
+        list.replaceChildren();
+        for(const {entry,index} of rows){
+            const result=run.results[index], row=el('div',undefined,'host-action-row');
+            const title=entry.name||timelineActions[entry.action];
+            const status=result?[result.status,result.message].filter(Boolean).join(' · '):'Waiting';
+            row.append(el('p',(entry.time||'Manual')+' · '+title+' · '+status));
+            if(!entry.time&&!result){
+                const button=el('button','Run action','secondary');
+                button.type='button';
+                button.setAttribute('aria-label','Run action: '+title);
+                button.disabled=!run.active||timelinePosting;
+                button.onclick=async()=>{
+                    timelinePosting=true;
+                    renderLiveTimeline(state);
+                    const feedback=$('host-timeline-run-status');
+                    try{
+                        await api('/api/host/timeline-run',{device:current.device,gathering:run.gathering,index});
+                        feedback.textContent='';
+                    }catch(error){feedback.textContent=error.message;}
+                    finally{timelinePosting=false;await refresh();renderLiveTimeline(state);}
+                };
+                row.append(button);
+            }
+            list.append(row);
+        }
+    }
+
     function timelineEditor(fields,saved){
         const section=el('fieldset',undefined,'profile-background profile-timeline');
         const toggleLabel=el('label',undefined,'host-inline-toggle');
@@ -1035,10 +1140,9 @@ function initializeHostDesk() {
         add.type='button';
         const rows=[];
         let nextEntryId=0;
-        const actionTypes={open_requests:'Open guest requests',close_requests:'Close guest requests',
-                           pause_playback:'Pause playback',resume_playback:'Resume playback',
-                           play_track:'Play designated track',speak_announcement:'Text-to-speech announcement',
-                           upload_announcement:'Upload announcement',reuse_announcement:'Reuse announcement'};
+        const preview=el('ol');
+        const order=el('details');
+        order.append(el('summary','Preview execution order'),preview);
         function updateOrder(){
             for(const [index,row] of rows.entries()){
                 row.heading.textContent='Action '+(index+1);
@@ -1046,6 +1150,9 @@ function initializeHostDesk() {
                 row.down.disabled=index===rows.length-1;
             }
             add.disabled=rows.length>=50;
+            const sorted=rows.map(row=>row.read(false)).sort((a,b)=>(a.time||'99:99').localeCompare(b.time||'99:99'));
+            preview.replaceChildren(...sorted.map(item=>el('li',(item.time||'Manual')+' · '+
+                (item.name||timelineActions[item.action])+(item.timing==='after_track'?' · After current track':''))));
         }
         function appendAction(entry={}){
             const entryId=++nextEntryId;
@@ -1065,8 +1172,12 @@ function initializeHostDesk() {
             time.type='time';
             time.value=entry.time||'';
             const action=control('action','Action',el('select'));
-            for(const [value,label] of Object.entries(actionTypes))action.add(new Option(label,value));
+            for(const [value,label] of Object.entries(timelineActions))action.add(new Option(label,value));
             action.value=entry.action||'open_requests';
+            const timing=control('timing','Timing',el('select'));
+            timing.add(new Option('At scheduled time','at_time'));
+            timing.add(new Option('After current track','after_track'));
+            timing.value=entry.timing||'at_time';
             const name=control('name','Name (optional)',el('input'));
             name.maxLength=100;
             name.value=entry.name||'';
@@ -1082,19 +1193,24 @@ function initializeHostDesk() {
             const speechMedia=timelineSpeechControls(entry);
             const uploadMedia=timelineAnnouncementFile(entry.action==='upload_announcement'?entry:{},false);
             const reuseMedia=timelineAnnouncementFile(entry.action==='reuse_announcement'?entry:{},true);
+            const guestPanel=el('div',undefined,'profile-timeline-media');
+            const readGuest=guestVisibilityFields(guestPanel,entry.guest_controls);
             const media={play_track:trackMedia,speak_announcement:speechMedia,
-                         upload_announcement:uploadMedia,reuse_announcement:reuseMedia};
+                         upload_announcement:uploadMedia,reuse_announcement:reuseMedia,
+                         guest_visibility:{wrapper:guestPanel,read:()=>({guest_controls:readGuest()})}};
             action.onchange=()=>{
                 for(const [key,panel] of Object.entries(media)){
                     panel.wrapper.hidden=action.value!==key;
                     if(panel.wrapper.hidden)panel.wrapper.querySelector('audio')?.pause();
                 }
                 if(speechMedia.wrapper.hidden)window.speechSynthesis?.cancel();
+                updateOrder();
             };
             action.onchange();
-            const item={row,heading,up,down,read:()=>({
-                time:time.value,action:action.value,name:name.value,description:description.value,
-                ...media[action.value]?.read()
+            time.onchange=timing.onchange=name.onchange=updateOrder;
+            const item={row,heading,up,down,read:(includeMedia=true)=>({
+                time:time.value,timing:timing.value,action:action.value,name:name.value,description:description.value,
+                ...(includeMedia?media[action.value]?.read():{})
             })};
             function move(offset){
                 const index=rows.indexOf(item);
@@ -1132,7 +1248,7 @@ function initializeHostDesk() {
             }
         };
         enabled.onchange();
-        editor.append(el('p','Entries are saved as a draft. Leave the time blank for a manual action. Automatic execution is planned for a later update.','muted'),list,add);
+        editor.append(el('p','Timed actions use the gathering timezone. Leave the time blank to run the action manually from the active Timeline.','muted'),list,add,order);
         section.append(el('legend','Timeline'),toggleLabel,editor);
         fields.append(section);
         return ()=>({enabled:enabled.checked,entries:rows.map(row=>row.read())});
@@ -1189,28 +1305,7 @@ function initializeHostDesk() {
         readProfileRules=gatheringRuleFields(fields,'profile-',profile?.rules||{...state.room,theme:''});
         const guestTools=el('fieldset',undefined,'config-wide profile-background');
         guestTools.append(el('legend','Guest Page controls'));
-        const toggles=el('div',undefined,'buttons');
-        const checkboxes={};
-        for(const [key,label] of Object.entries({stats:'Room stats',search:'Search',favorites:'House Favorites',
-                                                  playlists:'Playlists',local_files:'Browse Local Files'})){
-            const wrapper=el('label',undefined,'host-inline-toggle');
-            const input=el('input');
-            input.type='checkbox';
-            input.name=key;
-            input.checked=profile?.guest_controls?.[key]!==false;
-            checkboxes[key]=input;
-            wrapper.append(input,document.createTextNode(label));
-            toggles.append(wrapper);
-        }
-        const visibilityButtons=el('div',undefined,'buttons');
-        for(const [label,value] of [['Select all',true],['Deselect all',false]]){
-            const button=el('button',label,'secondary');
-            button.type='button';
-            button.onclick=()=>Object.values(checkboxes).forEach(input=>{input.checked=value;});
-            visibilityButtons.append(button);
-        }
-        readProfileVisibility=()=>Object.fromEntries(Object.entries(checkboxes).map(([key,input])=>[key,input.checked]));
-        guestTools.append(toggles,visibilityButtons);
+        readProfileVisibility=guestVisibilityFields(guestTools,profile?.guest_controls);
         fields.append(guestTools);
         readProfileTimeline=timelineEditor(fields,profile?.timeline);
         $('host-profile-title').textContent=clone?'Clone gathering profile':profile?'Edit gathering profile':'New gathering profile';

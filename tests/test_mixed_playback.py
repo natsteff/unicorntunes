@@ -3,6 +3,7 @@ from pathlib import Path
 import tempfile
 import time
 import unittest
+from datetime import datetime
 from unittest.mock import patch
 
 import foxtunes as f
@@ -122,6 +123,84 @@ class MixedPlaybackTests(unittest.TestCase):
         self.app.poll(force=True)
         self.assertTrue(self.spotify.state['is_playing'])
         self.assertIn('Spotify is playing', self.app.announcement_notice)
+
+    def timeline(self, entries):
+        profile = self.app.action(self.sid, '/api/host/gathering-profile', {
+            'name':'Game Day', 'timeline':{'enabled':True, 'entries':[
+                dict(name='', description='', **entry) for entry in entries]}
+        })['id']
+        self.app.begin_gathering({'profile':profile})
+        self.app.enabled = True
+        now = datetime.fromisoformat('2026-12-05T18:00:00-06:00').timestamp()
+        self.app.set_meta('gathering_started', now-60)
+        return now
+
+    def test_scheduled_announcements_hold_for_same_time_pause_until_manual_resume(self):
+        audio = announcement_audio.upload(Path(self.temp.name), b'ID3fixture')['audio_id']
+        now = self.timeline([
+            {'time':'18:00', 'action':'upload_announcement','audio_id':audio,'audio_title':'Kickoff'},
+            {'time':'18:00', 'action':'pause_playback'},
+            {'time':'', 'action':'resume_playback'},
+        ])
+        with patch.object(self.app.local, 'call', side_effect=lambda action, **kwargs: {
+            'announcement_stage':{'ready':True},
+            'announcement_ready':{'ready':True,'idle':True},
+            'announcement_play':{'song_id':'7'},
+            'announcement_status':{'state':'stop','owned':True},
+            'status':{'state':'stop'},
+        }.get(action, {})):
+            session = announcement_audio.AnnouncementSession(self.app.data,'speaker',self.app.meta('gathering'),
+                self.app.local, [(0,self.app.timeline_entries()[0])], '18:00')
+            self.app.announcement_session = session
+            self.assertTrue(session.immediate_done.wait(2))
+            self.app.poll_timeline(now)
+            self.assertFalse(self.spotify.state['is_playing'])
+            self.app.poll_announcement()
+            self.app.poll_timeline(now+2)
+            self.assertFalse(self.spotify.state['is_playing'])
+            self.assertEqual(self.app.timeline_run()['results']['1']['status'],'done')
+            self.app.action(self.sid, '/api/host/timeline-run', {
+                'device':'speaker','gathering':self.app.meta('gathering'),'index':2})
+            self.assertTrue(self.spotify.state['is_playing'])
+            self.assertIsNone(self.app.timeline_paused())
+            self.app.retire_session_announcements()
+
+    def test_timed_controls_skip_missed_entries_and_wait_for_track_boundary(self):
+        now = self.timeline([
+            {'time':'17:30','action':'pause_playback'},
+            {'time':'18:00','action':'close_requests','timing':'after_track'},
+            {'time':'18:00','action':'guest_visibility',
+             'guest_controls':dict.fromkeys(self.app.gathering_guest_controls(),False)},
+        ])
+        self.app.poll_timeline(now)
+        self.assertTrue(self.app.accepting)
+        self.assertEqual(self.app.timeline_run()['results']['0']['status'],'skipped')
+        self.spotify.state['item'] = dict(self.spotify.state['item'],uri='spotify:track:'+'c'*22)
+        self.app.poll_timeline(now+1)
+        self.assertFalse(self.app.accepting)
+        guest,_ = self.app.session('')
+        with self.assertRaisesRegex(f.Failure, 'paused new requests'):
+            self.app.submit(guest, SPOTIFY)
+        self.app.submit(self.sid, SPOTIFY)
+        self.app.poll_timeline(now+2)
+        self.assertFalse(any(self.app.room_state(guest)['guest_controls'].values()))
+        self.assertEqual(self.app.queue(guest)[0]['uri'],SPOTIFY)
+        self.app.poll_timeline(now+3)
+        self.assertEqual(len(self.app.timeline_run()['results']),3)
+
+    def test_spotify_designated_track_runs_outside_the_request_queue(self):
+        selected = 'spotify:track:'+'c'*22
+        now = self.timeline([{'time':'18:00','action':'play_track','track_uri':selected}])
+        self.app.poll_timeline(now)
+        self.assertEqual(self.spotify.state['item']['uri'],selected)
+        self.assertEqual(self.app.queue(self.sid),[])
+        self.spotify.state['progress_ms'] = 59000
+        self.app.poll_timeline(now+59)
+        self.spotify.state['is_playing'] = False
+        self.app.poll_timeline(now+60)
+        self.app.poll_timeline(now+61)
+        self.assertEqual(self.spotify.state['item']['uri'],SPOTIFY)
+        self.assertEqual(self.app.timeline_run()['results']['0']['status'],'done')
 
     def test_search_both_and_local_only_browse(self):
         result=self.app.mixed_search({'q':['Song']})

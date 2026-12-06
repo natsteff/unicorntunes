@@ -25,6 +25,7 @@ from room import RoomFeatures
 from local_player import LocalPlayback, RemoteMPD
 from background_playback import BackgroundPlayback
 from diagnostics import Diagnostics, ObservedSpotify, DiagnosticFeatures, category
+from gathering_timeline import GatheringTimeline
 
 
 def track(item):
@@ -67,7 +68,8 @@ def search_options(query):
     return ' '.join(parts), title.casefold() if exact else None
 
 
-class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures, announcement_audio.AnnouncementPlayback):
+class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures,
+          announcement_audio.AnnouncementPlayback, GatheringTimeline):
     def __init__(self, data=f.DATA, api=None):
         self.data, self.api = data, api or f.Spotify(data)
         data.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -326,6 +328,7 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures, a
         return False
 
     def poll(self, force=False):
+        self.poll_timeline()
         if not force and time.monotonic() < self.next_poll:
             return
         with self.diagnostics.operation():
@@ -353,6 +356,8 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures, a
         self.next_poll = time.monotonic() + (1 if time.monotonic() < self.quick_poll_until else 5 if self.enabled else 20)
         try:
             if self.poll_announcement():
+                return
+            if self.timeline_spotify:
                 return
             if self.local_active:
                 self.poll_local()
@@ -414,7 +419,7 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures, a
             self.db.commit()
             self.observe_play(state)
             self.refresh_upcoming()
-            if not self.enabled:
+            if not self.enabled or self.timeline_paused() or self.timeline_boundary:
                 return
             if actual != self.device and not (self.idle_ready and not actual):
                 raise f.Failure('Selected Spotify player is unavailable. Check player health, then refresh devices and start the session.' if not actual else 'Spotify playback moved to another device. Handoff stopped; choose a player and start the session again.')
@@ -544,6 +549,9 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures, a
     def finish_session_start(self, device, accepting, observed, seed=None, idle=False):
         f.private_write(self.data / 'settings.json', {'device': device, 'accepting': accepting})
         self.device, self.accepting = device, accepting
+        if self.timeline_paused():
+            self.record_timeline_pause(None)
+        self.timeline_boundary = None
         self.check_soloist_on_session_start()
         self.enabled, self.reason, self.error = True, '', ''
         self.idle_ready = idle
@@ -643,7 +651,7 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures, a
         return False
 
     def start_session(self, device, accepting, *, local_status=None, gathering_background=False, devices=None):
-        if self.announcement_session and self.announcement_session.active:
+        if self.timeline_media_active():
             raise f.Failure('Wait for the current announcement to finish.')
         if self.library_writes_running(device):
             raise f.Failure('Wait for the local library operation to finish before starting playback on this player.')
@@ -1053,14 +1061,23 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures, a
             return {'ok': True}
         if route.startswith('/api/host/') and not session['host']:
             raise PermissionError('Host access required.')
-        if self.announcement_session and self.announcement_session.active and route in (
+        if self.timeline_media_active() and route in (
             '/api/host/start', '/api/host/gathering', '/api/host/stop', '/api/host/pause', '/api/host/resume',
             '/api/host/skip', '/api/host/clear-queue', '/api/host/end-session', '/api/host/settings',
             '/api/host/player-restart', '/api/host/reconcile',
         ):
             raise f.Failure('Wait for the current announcement to finish.')
         if route == '/api/host/announcement-play':
+            if self.timeline_spotify:
+                raise f.Failure('Wait for the current cue to finish.')
             return self.start_announcement(body)
+        if route == '/api/host/timeline-run':
+            return self.run_manual_timeline_entry(body)
+        if route == '/api/host/live-guest-controls':
+            if body.get('gathering') != self.meta('gathering'):
+                raise f.Failure('The gathering changed. Reopen its controls and try again.')
+            self.set_live_guest_controls(body.get('guest_controls'))
+            return {'ok': True}
         if route in ('/api/host/saved-player/hide', '/api/host/saved-player/restore', '/api/host/saved-player/delete'):
             return self.change_saved_player(body.get('device'), route.rsplit('/', 1)[-1], body.get('confirm'))
         if route == '/api/host/shutdown-shortcut/revoke':
@@ -1132,11 +1149,7 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures, a
         elif route == '/api/host/accepting':
             if type(body.get('accepting')) is not bool:
                 raise f.Failure('Choose whether to accept guest requests.')
-            accepting = body['accepting']
-            f.private_write(self.data / 'settings.json', {'device':self.device, 'accepting':accepting})
-            self.accepting = accepting
-            if self.startup_pending:
-                self.startup_pending['accepting'] = accepting
+            self.set_guest_intake(body['accepting'])
         elif route == '/api/host/shutdown-standby':
             if body.get('confirm') is not True or not isinstance(body.get('device'), str):
                 raise f.Failure('Confirm the selected standby player before shutting it down.')
@@ -1171,6 +1184,7 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures, a
                     with self.db:
                         self.db.executemany('INSERT OR REPLACE INTO room_meta VALUES(?,?)',
                                             [('active_gathering_profile', '{}'), ('background_override', '{}'),
+                                             ('live_guest_controls', '{}'), ('timeline_run', '{}'),
                                              ('start_gathering_background', 'false')])
                 try:
                     self.start_session(device, accepting, gathering_background=True, devices=devices)
@@ -1241,11 +1255,16 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures, a
                             ('Host reconciled; no completion claim: ' + note[:300], int(body['id'])))
             self.db.commit()
         elif route == '/api/host/skip':
+            if self.timeline_paused():
+                raise f.Failure('Resume the Timeline-paused track before skipping.')
             if self.startup_pending:
                 raise f.Failure('Wait for startup confirmation or stop the session first.')
             self.skip_request()
             self.request_playback_refresh()
         elif route in ('/api/host/pause', '/api/host/resume'):
+            if route.endswith('/resume') and self.timeline_paused():
+                self.timeline_playback_control(True)
+                return {'ok':True}
             if route.endswith('/resume') and self.library_writes_running(self.device):
                 raise f.Failure('Wait for the local library operation before resuming playback.')
             self.mark_manual_playback_stop()
