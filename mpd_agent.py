@@ -142,7 +142,6 @@ def announcement(mpd, request, stream):
                     not orphan.is_symlink() and orphan.is_dir() and time.time() - orphan.stat().st_mtime > 86400
                     and not current_file.startswith((relative.parent / orphan.name).as_posix() + '/')):
                 shutil.rmtree(orphan)
-                mpd.command('update', relative.parent.as_posix())
         with tempfile.NamedTemporaryFile(dir=directory, delete=False) as pending:
             try:
                 pending.write(audio)
@@ -151,7 +150,9 @@ def announcement(mpd, request, stream):
             finally:
                 if os.path.exists(pending.name):
                     os.unlink(pending.name)
-        mpd.command('update', uri)
+        # MPD ignores a targeted update below a directory missing from its
+        # database. A new session may introduce the entire cache tree.
+        mpd.command('update', loudness.CACHE_FOLDER)
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
             if dict(mpd.command('find', 'file', uri)).get('file') == uri:
@@ -252,7 +253,7 @@ def execute(mpd,request,stream=None):
         import local_loudness as loudness
         matched=loudness.playback_record(uri,status.get('songid'))
         if matched and str(matched.get('volume'))!=str(status.get('volume')):matched=None
-        return {'agent_version':11,'state':status.get('state','stop'),'uri':uri,'song_id':status.get('songid'),
+        return {'agent_version':12,'state':status.get('state','stop'),'uri':uri,'song_id':status.get('songid'),
                 'progress_ms':round(float(status.get('elapsed',0))*1000),
                 'duration_ms':round(float(status.get('duration',0))*1000),'volume':status.get('volume'),
                 'error':status.get('error',''),'normalized':bool(matched),'legacy_copy':bool(normalized),'volume_plan':matched,'updating':bool(status.get('updating_db'))}

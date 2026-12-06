@@ -164,6 +164,16 @@ function initializeHostDesk() {
         <p id="host-background-status" role="status"></p>
         <div id="host-background-warning" class="host-card" hidden><p>No background music selected for this configuration. Choose a playlist to keep music playing after requests run out.</p><button type="button" class="secondary" data-background-pick="player">Choose a playlist</button></div>
         <p id="host-announcement-playback-status" role="status" hidden></p>
+        <section id="host-announcement-test" class="host-card" hidden>
+          <h4>Test announcements on the session player</h4>
+          <div id="host-announcement-test-list"></div>
+          <p id="host-announcement-test-status" role="status"></p>
+        </section>
+        <section id="host-timeline-run" class="host-card" hidden>
+          <h4>Active Timeline</h4>
+          <div id="host-timeline-run-items"></div>
+          <p id="host-timeline-run-status" role="status"></p>
+        </section>
         <details id="host-live-guest" class="host-card" hidden>
           <summary>Live guest controls</summary>
           <form id="host-live-guest-form" class="host-settings-form">
@@ -193,16 +203,6 @@ function initializeHostDesk() {
         <div class="host-card"><h4>Existing Gathering Profiles</h4>
           <div id="host-gathering-profiles"></div>
         </div>
-        <section id="host-announcement-test" class="host-card" hidden>
-          <h4>Test announcements on the session player</h4>
-          <div id="host-announcement-test-list"></div>
-          <p id="host-announcement-test-status" role="status"></p>
-        </section>
-        <section id="host-timeline-run" class="host-card" hidden>
-          <h4>Active Timeline</h4>
-          <div id="host-timeline-run-items"></div>
-          <p id="host-timeline-run-status" role="status"></p>
-        </section>
         <section id="host-profile-editor" class="host-card" aria-labelledby="host-profile-title" hidden>
           <div class="sectionhead"><h3 id="host-profile-title">Gathering profile</h3><button type="button" id="host-profile-close" class="secondary">Cancel</button></div>
           <form id="host-profile-form" class="host-settings-form">
@@ -1340,13 +1340,17 @@ function initializeHostDesk() {
         status.textContent='';
         try{
             await api('/api/host/saved-player/'+action,{device,confirm:action==='delete'});
-            if(action==='restore')playerSettingsSelection=device;
+            if(action==='restore'){
+                playerSettingsInitialized=true;
+                playerSettingsSelection=device;
+            }
             if(action==='delete')await loadDevices();
             await refresh();
         }catch(error){status.textContent=error.message;}
         finally{deviceManagementBusy=false;}
     }
     $('host-hide-device').onclick=()=>changeSavedPlayer(selectedDevice(),'hide');
+    let playerSettingsInitialized=false;
     function renderPlayerPicker(current){
         const picker=$('host-settings-device');
         const visibility=current.player_settings_visibility||{};
@@ -1373,6 +1377,14 @@ function initializeHostDesk() {
                 }
                 hidden.push(row);
             }else entries.push(new Option(name+suffix,option.value));
+        }
+        if(!playerSettingsInitialized){
+            const active=options.find(option=>option.dataset.active==='true'&&option.dataset.availability==='online'
+                && entries.some(entry=>entry.value===option.value));
+            if(active){
+                playerSettingsSelection=active.value;
+                playerSettingsInitialized=true;
+            }
         }
         picker.replaceChildren(new Option('Choose a player',''),...entries);
         picker.value=entries.some(option=>option.value===playerSettingsSelection)?playerSettingsSelection:'';
@@ -2234,6 +2246,7 @@ function initializeHostDesk() {
         finally{outputBusy=false;pulseSave.disabled=!outputSink;}
     };
     $('host-settings-device').onchange=event=>{
+        playerSettingsInitialized=true;
         playerSettingsSelection=event.target.value;
         renderHostDesk(state,settingsDirty);
     };

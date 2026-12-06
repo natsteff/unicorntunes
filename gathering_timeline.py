@@ -227,7 +227,7 @@ class GatheringTimeline:
                     local_uri=uri or None, keep_paused=keep_paused, timeline_index=index)
                 if self.timeline_media_active():
                     return
-                self.timeline_result(index, 'skipped', result['notice'])
+                self.timeline_result(index, 'skipped', result.get('reason', result['notice']))
                 return
         except f.Failure as error:
             self.timeline_result(index, 'failed', str(error))

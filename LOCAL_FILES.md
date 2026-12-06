@@ -16,7 +16,7 @@ In **Gathering Setup**, choose **Upload announcement** to attach an MP3 to a
 profile or **Reuse announcement** to select one from the announcement library.
 Start that gathering on a linked player in **Playback**. The server transfers
 temporary copies and confirms that MPD has indexed them. The **Test announcements
-on the session player** section in Gathering Setup shows each clip’s status and
+on the session player** section in Playback shows each clip’s status and
 lets you test one over the existing Spotify audio. In the active Timeline,
 timed actions run on the gathering's start date in the configured timezone.
 Choose **At scheduled time** or **After current track**. Use **Run action** for

@@ -236,8 +236,9 @@ class AnnouncementPlayback:
         if session.provider and session.provider is not self.linked_player(session.device):
             raise Failure('The player connection changed. Restart the session to prepare its announcements again.')
         if not identifier and not local_uri:
-            self.announcement_notice = 'Announcement skipped. ' + session.states[index]
-            return {'notice': self.announcement_notice}
+            reason = session.states[index].removeprefix('Skipped: ')
+            self.announcement_notice = 'Announcement skipped. ' + reason
+            return {'notice': self.announcement_notice, 'reason':reason}
         if self.local_active or self.library_writes_running(session.device):
             raise Failure('Wait for the current local playback or library operation.')
         if not session.provider or not session.provider.config.get('enabled'):
@@ -252,7 +253,7 @@ class AnnouncementPlayback:
         if not ready.get('ready'):
             session.states[index] = 'Skipped: the player copy is missing.'
             self.announcement_notice = session.states[index]
-            return {'notice': self.announcement_notice}
+            return {'notice': self.announcement_notice, 'reason':'The player copy is missing.'}
         if not ready.get('idle'):
             raise Failure('MPD is already playing on this player.')
         spotify = self.api.call('/me/player')

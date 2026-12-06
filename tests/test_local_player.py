@@ -662,9 +662,13 @@ class LocalPlayerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             mpd = Mock()
+            indexed = False
             def command(name, *args):
+                nonlocal indexed
+                if name == 'update' and args == ('__unicorntunes_normalized',):
+                    indexed = True
                 if name in ('find', 'listallinfo'):
-                    return [('file',uri)] if (root / uri).exists() else []
+                    return [('file',uri)] if indexed and (root / uri).exists() else []
                 if name == 'status':
                     return [('state','stop')]
                 return []
