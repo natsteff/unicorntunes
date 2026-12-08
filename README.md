@@ -10,7 +10,7 @@
 
 The **Docker web host** serves an app-like Guest Page that opens in a phone browser and can be added to the Home Screen. The same server provides the password-protected **Host Desk** on a phone or computer. From there, the host can choose a player, run the session, set request rules, share playlists, and check playback.
 
-**Separate players** run Spotify Soloist and send audio to the room’s stereo. Use the tested Pine64 setup or follow the dedicated player guide for a compatible Raspberry Pi or other supported Linux device. Spotify publishes builds for ARM64, ARMv7, and x86-64 Linux, Apple Silicon Macs, and x86-64 Windows PCs. Optional features such as local-file playback and graceful shutdown require a compatible UnicornTunes playback helper. [Spotify Soloist downloads](https://developer.spotify.com/documentation/soloist/reference/downloads-and-updates)
+**You need a separate Spotify Connect playback device** to play music through the room’s speakers. We recommend running Spotify Soloist on a Pine64 or Raspberry Pi. Soloist also runs on supported Linux systems, Apple Silicon Macs, and x86-64 Windows PCs. You can also use any device with the Spotify app signed in to your playback account, as long as it appears in Spotify Connect. Optional features such as local-file playback and graceful shutdown require a compatible UnicornTunes playback helper. [Spotify Soloist downloads and supported platforms](https://developer.spotify.com/documentation/soloist/reference/downloads-and-updates)
 
 <p align="center">
   <img src="docs/architecture.svg" alt="Browsers connect to the Docker web app; Spotify streams to Soloist and restricted SSH controls MPD on the separate playback device, which outputs to the speakers." width="440">
@@ -49,7 +49,7 @@ Select any screenshot to view it at full size. The examples use demo tracks, nam
 You need:
 
 - A Docker host with Docker Compose and persistent storage.
-- A separate Spotify Connect playback device paired to the same Spotify Premium account you authorize in UnicornTunes. For a dedicated Linux player, follow the [dedicated player setup guide](SOLOIST_DEVICE_SETUP.md) to install Soloist, pair it, and optionally link it to Host Desk. For a guided walkthrough with Codex, Claude Code, or a similar tool, use the [player setup agent prompt](PLAYER_SETUP_AGENT_PROMPT.md).
+- A separate Spotify Connect playback device paired or signed in to the same Spotify Premium account you authorize in UnicornTunes. We recommend using a dedicated Premium account if you have one available, such as a spare Premium Family account, to keep room playback separate from personal listening. To set up Soloist on Linux, follow the [dedicated player setup guide](SOLOIST_DEVICE_SETUP.md) or use the [player setup agent prompt](PLAYER_SETUP_AGENT_PROMPT.md).
 - A Spotify Web API app and its Client ID. The Client ID, Soloist API key, and UnicornTunes host password serve different purposes.
 - A URL your guests can reach. Use trusted HTTPS for browser-based Spotify authorization and Apple Shortcuts. A loopback authorization option is available for HTTP installations.
 
