@@ -80,16 +80,19 @@
 .profile-timeline .host-inline-toggle input{width:auto}
 .profile-timeline-editor{margin-top:12px}
 .profile-timeline-list{margin:0;padding:0;list-style:none}
-.profile-timeline-list li{margin:12px 0;padding:12px;border:1px solid #444;border-radius:8px}
-.profile-timeline-list h4{margin:0 0 10px}
-.profile-timeline-fields{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr))}
+.profile-timeline-list>li{margin:8px 0;padding:10px;border:1px solid #444;border-radius:8px}
+.timeline-action-header{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:4px 12px;margin-bottom:6px}
+.timeline-action-header h4{margin:0}
+.profile-timeline-fields{display:grid;gap:6px 10px;grid-template-columns:repeat(auto-fit,minmax(min(100%,132px),1fr))}
 .profile-timeline-fields input,.profile-timeline-fields select{display:block;width:100%;margin-top:4px}
-.profile-timeline-list .buttons{margin:12px 0 0}
+.profile-timeline-list .buttons{margin:0;gap:6px}
+.profile-timeline-list .timeline-action-header button{min-height:36px;padding:4px 9px}
 .profile-timeline-media{margin-top:12px}
 .profile-timeline-media textarea{display:block;width:100%;min-height:5em;margin-top:4px}
 .profile-timeline-media input[type=search]{width:auto;min-width:0;flex:1}
 .profile-timeline-results{display:grid;gap:6px;margin:8px 0}
-.profile-timeline-media [role=status]{margin-top:8px}
+.profile-timeline-media [role=status]{margin-top:6px}
+.profile-timeline-media [role=status]:empty{display:none}
 .profile-timeline-media audio{display:block;max-width:100%;margin:8px 0}
 .profile-timeline-media audio[hidden],.profile-timeline-media .host-inline-toggle[hidden]{display:none!important}
 #host-announcement-voices{display:grid;gap:8px}
@@ -165,6 +168,14 @@
 .profile-background .buttons + .buttons{margin-top:12px}
 .host-playback-library .layout{grid-template-columns:minmax(0,1fr)}
 
-.timeline-drag-handle{touch-action:none;cursor:grab;margin-bottom:10px}
+.timeline-drag-handle{touch-action:none;cursor:grab;min-width:36px}
+#host .timeline-drag-handle{font-size:20px;line-height:1}
+.timeline-clip-controls{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+.timeline-clip-controls audio{margin:0;height:36px}
+.timeline-clip-controls .buttons{margin:0}
+.timeline-clip-name{font-weight:600;overflow-wrap:anywhere}
+.timeline-mp3-options>summary{cursor:pointer;width:fit-content}
+.timeline-mp3-options[open]{flex-basis:100%}
+.timeline-mp3-options .timeline-clip-controls{margin:6px 0}
 .timeline-dragging{outline:2px solid currentColor}
 .timeline-dragging .timeline-drag-handle{cursor:grabbing}

@@ -904,7 +904,11 @@ function initializeHostDesk() {
             }catch(error){result=error.message;}
             finally{busy=false;updateGeneration();if(result)status.textContent=result;}
         };
-        wrapper.append(textLabel,picker.wrapper,generate,status,audio,approveLabel,preview.buttons,preview.status);
+        const voiceControls=el('div',undefined,'timeline-clip-controls');
+        voiceControls.append(picker.wrapper,preview.buttons,generate);
+        const mp3Controls=el('div',undefined,'timeline-clip-controls');
+        mp3Controls.append(audio,approveLabel);
+        wrapper.append(textLabel,voiceControls,preview.status,status,mp3Controls);
         return {wrapper,read:()=>({announcement:text.value,voice:picker.input.value,audio_id:approve.checked?audioId:''})};
     }
 
@@ -914,10 +918,17 @@ function initializeHostDesk() {
         audio.controls=true;
         audio.preload='none';
         const status=el('p',undefined,'muted');
+        const clipControls=el('div',undefined,'timeline-clip-controls');
+        const clipName=el('span',undefined,'timeline-clip-name');
+        const uploadOptions=el('details',undefined,'timeline-mp3-options');
+        uploadOptions.append(el('summary','MP3 options'));
+        const uploadControls=el('div',undefined,'timeline-clip-controls');
         status.setAttribute('role','status');
         let id=seed.audio_id||'', title=seed.audio_title||'', busy=false;
         function updateAudio(){
             audio.hidden=!id;
+            clipName.hidden=!id;
+            clipName.textContent=title;
             if(id)audio.src='/api/host/announcement-audio?'+new URLSearchParams({id});
             else{audio.removeAttribute('src');audio.load();}
         }
@@ -946,14 +957,15 @@ function initializeHostDesk() {
                 updateAudio();
             };
             label.append(select);
-            wrapper.append(label);
+            clipControls.append(label,audio);
+            wrapper.append(clipControls);
         }else{
             const label=el('label','Announcement MP3');
             const file=el('input');
             file.type='file';
             file.accept='.mp3,audio/mpeg';
             label.append(file);
-            wrapper.append(label);
+            uploadControls.append(label);
             const upload=el('button','Upload MP3','secondary');
             upload.type='button';
             const source=el('button','Source Recommendations','secondary');
@@ -978,7 +990,8 @@ function initializeHostDesk() {
                         await refresh();
                     }
                     updateAudio();
-                    status.textContent='Uploaded '+title+(shared?' to the shared library.':'. Preview the clip, then save the profile.');
+                    if(!shared)uploadOptions.open=false;
+                    status.textContent=shared?'Uploaded '+title+' to the shared library.':'MP3 uploaded. Save the profile to keep it.';
                 }catch(error){status.textContent=error.message;}
                 finally{busy=false;upload.disabled=file.disabled=false;}
             };
@@ -986,11 +999,17 @@ function initializeHostDesk() {
             libraryLabel.append(saveToLibrary,document.createTextNode('Save to announcement library'));
             const buttons=el('div',undefined,'buttons');
             buttons.append(upload,source);
-            wrapper.append(buttons);
-            if(!shared)wrapper.append(libraryLabel);
-            if(id)status.textContent='Saved clip: '+title;
+            uploadControls.append(buttons);
+            if(shared){
+                wrapper.append(uploadControls,audio);
+            }else{
+                uploadOptions.open=!id;
+                uploadOptions.append(uploadControls,libraryLabel);
+                clipControls.append(clipName,audio,uploadOptions);
+                wrapper.append(clipControls);
+            }
         }
-        wrapper.append(audio,status);
+        wrapper.append(status);
         return {wrapper,read:()=>{
             if(busy)throw Error('Wait for the announcement upload to finish before saving.');
             return {audio_id:id,audio_title:title,save_to_library:saveToLibrary.checked};
@@ -1258,10 +1277,15 @@ function initializeHostDesk() {
             event.preventDefault();
             handle.focus();
             list.setPointerCapture(event.pointerId);
-            let y=event.clientY, x=event.clientX, frame;
+            const startX=event.clientX, startY=event.clientY;
+            let y=startY, x=startX, frame;
             list.onpointermove=move=>{
                 x=move.clientX;
                 y=move.clientY;
+                if(!frame&&Math.hypot(x-startX,y-startY)>=4){
+                    item.row.classList.add('timeline-dragging');
+                    frame=requestAnimationFrame(step);
+                }
             };
             function finish(){
                 cancelAnimationFrame(frame);
@@ -1270,12 +1294,11 @@ function initializeHostDesk() {
                 if(handle.isConnected)handle.focus();
             }
             list.onlostpointercapture=finish;
-            item.row.classList.add('timeline-dragging');
             function step(){
                 if(!handle.isConnected){finish();return;}
-                const edge=64;
-                if(y<edge)window.scrollBy(0,-12);
-                if(y>window.innerHeight-edge)window.scrollBy(0,12);
+                const edge=80;
+                if(y<edge)window.scrollBy(0,-Math.min(28,(edge-y)/3));
+                if(y>window.innerHeight-edge)window.scrollBy(0,Math.min(28,(y-window.innerHeight+edge)/3));
                 const hit=document.elementFromPoint(x,y);
                 const destination=rows.findIndex(candidate=>candidate.row.contains(hit));
                 const target=rows[destination];
@@ -1288,7 +1311,6 @@ function initializeHostDesk() {
                 }
                 frame=requestAnimationFrame(step);
             }
-            frame=requestAnimationFrame(step);
         }
         function appendAction(entry={}){
             const entryId=++nextEntryId;
@@ -1321,8 +1343,10 @@ function initializeHostDesk() {
             description.maxLength=300;
             description.value=entry.description||'';
             const buttons=el('div',undefined,'buttons');
-            const handle=el('button','Drag to reorder','secondary timeline-drag-handle');
+            const handle=el('button','⠿','secondary timeline-drag-handle');
             handle.type='button';
+            handle.setAttribute('aria-label','Drag to reorder');
+            handle.title='Drag to reorder, or use the arrow keys';
             const up=el('button','Move up','secondary');
             const down=el('button','Move down','secondary');
             const remove=el('button','Remove','secondary');
@@ -1372,8 +1396,10 @@ function initializeHostDesk() {
                 updateOrder();
                 add.focus();
             };
-            buttons.append(up,down,remove);
-            row.append(heading,handle,inputs,...Object.values(media).map(panel=>panel.wrapper),buttons);
+            buttons.append(handle,up,down,remove);
+            const header=el('div',undefined,'timeline-action-header');
+            header.append(heading,buttons);
+            row.append(header,inputs,...Object.values(media).map(panel=>panel.wrapper));
             rows.push(item);
             list.append(row);
             updateOrder();
