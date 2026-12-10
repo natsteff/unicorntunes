@@ -123,6 +123,32 @@ class MixedPlaybackTests(unittest.TestCase):
         self.app.poll(force=True)
         self.assertTrue(self.spotify.state['is_playing'])
         self.assertIn('Spotify is playing', self.app.announcement_notice)
+        self.assertIsNone(self.app.room_state(self.sid)['latest_announcement'])
+
+    def test_saved_announcement_plays_without_profile_and_updates_guest_state(self):
+        audio = announcement_audio.upload(self.app.data, b'ID3fixture')['audio_id']
+        self.app.action(self.sid, '/api/host/announcement-library-save', {'audio_id':audio, 'title':'Welcome'})
+        gathering = self.app.meta('gathering')
+        payload = {'device':'speaker', 'gathering':gathering, 'audio_id':audio}
+        route = '/api/host/announcement-play-saved'
+        with patch.object(self.app.local, 'call', side_effect=lambda action, **kwargs: {
+            'announcement_stage':{'ready':True},
+            'announcement_ready':{'ready':True,'idle':True},
+            'announcement_play':{'song_id':'7'},
+            'announcement_status':{'state':'stop','owned':True},
+        }.get(action, {})) as helper:
+            with self.assertRaises(f.Failure):
+                self.app.action(self.sid, route, dict(payload, gathering='old'))
+            helper.assert_not_called()
+            self.app.action(self.sid, route, payload)
+            self.assertFalse(self.spotify.state['is_playing'])
+            self.app.poll_announcement()
+            self.app.poll_announcement()
+            self.assertTrue(self.spotify.state['is_playing'])
+            guest, _ = self.app.session('')
+            self.assertEqual(self.app.room_state(guest)['latest_announcement']['name'], 'Welcome')
+            self.app.begin_gathering({})
+            self.assertIsNone(self.app.room_state(guest)['latest_announcement'])
 
     def timeline(self, entries):
         profile = self.app.action(self.sid, '/api/host/gathering-profile', {

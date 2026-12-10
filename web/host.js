@@ -135,6 +135,14 @@ function initializeHostDesk() {
           <div class="host-card"><h4>During playback</h4>
             <div class="host-action-row"><div id="host-pause-slot"></div><p id="host-pause-help">Pause audio and stop automatic request handoff.</p></div>
             <div class="host-action-row"><div id="host-skip-slot"></div><p>Play the next request; if none is waiting, advance Spotify.</p></div>
+            <div class="host-action-row"><button id="host-play-announcements" type="button" class="secondary">Announcements</button><p>Play a clip on the current linked player.</p></div>
+            <dialog id="host-announcement-picker" aria-labelledby="host-announcement-picker-title">
+              <h3 id="host-announcement-picker-title">Announcements</h3>
+              <label for="host-announcement-clip">Clip</label><select id="host-announcement-clip"></select>
+              <p id="host-announcement-feedback" role="status"></p>
+              <div class="buttons"><button type="button" id="host-announce-now">Play announcement</button>
+                <form method="dialog"><button class="secondary">Close</button></form></div>
+            </dialog>
             <div class="host-action-row"><button id="host-clear-queue" type="button" class="secondary">Clear queue</button><p>Remove waiting requests and optionally stop playback.</p></div>
             <p id="host-clear-queue-status" role="status" hidden></p>
             <dialog id="host-clear-queue-dialog" aria-labelledby="host-clear-queue-title">
@@ -267,6 +275,9 @@ function initializeHostDesk() {
             <p class="muted">Leave blank to use the default of 20. A gathering can override this limit.</p>
             <p id="host-waiting-limit-status" role="status"></p>
           </form>
+        </div>
+        <div class="host-card" id="host-announcement-upload-card"><h4>Announcements</h4>
+          <p>MP3s uploaded here go into the shared announcement library. Use Announcements in Playback to play them on the current linked player.</p>
         </div>
         <div class="host-card"><h4>Request blocklists</h4>
           <form id="host-player-blocklists" class="host-settings-form">
@@ -484,6 +495,7 @@ function initializeHostDesk() {
         renderStandbyShutdown(current);
         renderAnnouncementSetup(current.announcement_voices);
         renderAnnouncementTests(current);
+        renderAnnouncementPicker(current);
         renderLiveTimeline(current);
         $('host-restrict-playlists').checked=current.restrict_playlists!==false;
         const expiry=current.soloist_expiry_warning;
@@ -769,6 +781,18 @@ function initializeHostDesk() {
         return {buttons,status};
     }
 
+    function field(container, label, id, type, value){
+        const wrapper=el('div');
+        const caption=el('label',label);
+        const input=el(type==='textarea'?'textarea':'input');
+        caption.htmlFor=input.id=id;
+        if(type!=='textarea')input.type=type;
+        input.value=value;
+        wrapper.append(caption,input);
+        container.append(wrapper);
+        return input;
+    }
+
     let announcementSetupRevision='';
     function renderAnnouncementSetup(config){
         if(!config?.catalog)return;
@@ -884,7 +908,7 @@ function initializeHostDesk() {
         return {wrapper,read:()=>({announcement:text.value,voice:picker.input.value,audio_id:approve.checked?audioId:''})};
     }
 
-    function timelineAnnouncementFile(seed, reuse){
+    function timelineAnnouncementFile(seed, reuse, shared=false){
         const wrapper=el('div',undefined,'profile-timeline-media');
         const audio=el('audio');
         audio.controls=true;
@@ -949,8 +973,12 @@ function initializeHostDesk() {
                     if(!response.ok)throw Error(result.error||'Upload failed.');
                     id=result.audio_id;
                     title=clip.name.replace(/\.mp3$/i,'').trim().slice(0,200)||'Announcement';
+                    if(shared){
+                        await api('/api/host/announcement-library-save',{audio_id:id,title});
+                        await refresh();
+                    }
                     updateAudio();
-                    status.textContent='Uploaded '+title+'. Preview the clip, then save the profile.';
+                    status.textContent='Uploaded '+title+(shared?' to the shared library.':'. Preview the clip, then save the profile.');
                 }catch(error){status.textContent=error.message;}
                 finally{busy=false;upload.disabled=file.disabled=false;}
             };
@@ -958,7 +986,8 @@ function initializeHostDesk() {
             libraryLabel.append(saveToLibrary,document.createTextNode('Save to announcement library'));
             const buttons=el('div',undefined,'buttons');
             buttons.append(upload,source);
-            wrapper.append(buttons,libraryLabel);
+            wrapper.append(buttons);
+            if(!shared)wrapper.append(libraryLabel);
             if(id)status.textContent='Saved clip: '+title;
         }
         wrapper.append(audio,status);
@@ -1035,6 +1064,68 @@ function initializeHostDesk() {
     announcementSources.append(el('h3','Source Recommendations'),el('h4','Text to speech'),sourceList,
         el('h4','Sound effects'),effects,dismissSources);
     controls.append(announcementSources);
+
+    $('host-announcement-upload-card').append(timelineAnnouncementFile({},false,true).wrapper);
+    const announcementPicker=$('host-announcement-picker');
+    const announcementClip=$('host-announcement-clip');
+    const announcementPlay=$('host-announce-now');
+    const announcementFeedback=$('host-announcement-feedback');
+    let announcementTarget, announcementPickerRevision='', playingSavedAnnouncement=false;
+    function renderAnnouncementPicker(current){
+        const canPlay=current.enabled&&current.local_players?.[current.device]?.enabled;
+        $('host-play-announcements').disabled=!canPlay;
+        if(!announcementPicker.open)return;
+        if(!canPlay||current.device!==announcementTarget.device||current.gathering!==announcementTarget.gathering){
+            announcementFeedback.textContent='Playback changed. Close and reopen Announcements.';
+            announcementPlay.disabled=true;
+            return;
+        }
+        const playback=current.announcement_playback||{};
+        const library=current.announcement_library||{};
+        const entries=current.active_gathering?.timeline?.entries||[];
+        const revision=JSON.stringify([playback.entries,library,entries]);
+        if(revision!==announcementPickerRevision){
+            announcementPickerRevision=revision;
+            const selected=announcementClip.value;
+            const options=[];
+            for(const [index,entry] of entries.entries()){
+                if(playback.entries?.[index]!=='Ready on the player')continue;
+                options.push(new Option((entry.name||entry.audio_title||'Announcement')+' · Ready on the player','cue:'+index));
+            }
+            for(const [id,title] of Object.entries(library).sort((a,b)=>a[1].localeCompare(b[1]))){
+                const ready=playback.entries?.['library:'+id]==='Ready on the player'
+                    ||entries.some((entry,index)=>entry.audio_id===id&&playback.entries?.[index]==='Ready on the player');
+                options.push(new Option(title+' · '+(ready?'Ready on the player':'Transfers before playing'),'library:'+id));
+            }
+            announcementClip.replaceChildren(...options);
+            if(options.some(option=>option.value===selected))announcementClip.value=selected;
+            if(!options.length)announcementFeedback.textContent='No clips are available. Upload an MP3 in Player settings.';
+        }
+        announcementPlay.disabled=playingSavedAnnouncement||playback.playing||!announcementClip.value;
+    }
+    $('host-play-announcements').onclick=()=>{
+        announcementTarget={device:state.device,gathering:state.gathering};
+        announcementPickerRevision='';
+        announcementFeedback.textContent='';
+        announcementPicker.showModal();
+        renderAnnouncementPicker(state);
+    };
+    announcementPlay.onclick=async()=>{
+        const [kind,id]=announcementClip.value.split(':');
+        playingSavedAnnouncement=true;
+        announcementPlay.disabled=true;
+        announcementFeedback.textContent='Preparing announcement…';
+        try{
+            const clip=kind==='cue'?{index:Number(id)}:{audio_id:id};
+            const result=await api('/api/host/announcement-play-saved',{...announcementTarget,...clip});
+            announcementFeedback.textContent=result.notice;
+        }catch(error){announcementFeedback.textContent=error.message;}
+        finally{
+            playingSavedAnnouncement=false;
+            await refreshAfterPlaybackAction();
+            renderAnnouncementPicker(state);
+        }
+    };
 
     function guestVisibilityFields(wrapper,defaults){
         const toggles=el('div',undefined,'buttons');
@@ -1154,6 +1245,51 @@ function initializeHostDesk() {
             preview.replaceChildren(...sorted.map(item=>el('li',(item.time||'Manual')+' · '+
                 (item.name||timelineActions[item.action])+(item.timing==='after_track'?' · After current track':''))));
         }
+        function moveAction(item, destination){
+            const origin=rows.indexOf(item);
+            if(origin===destination||destination<0||destination>=rows.length)return;
+            rows.splice(origin,1);
+            rows.splice(destination,0,item);
+            list.insertBefore(item.row,rows[destination+1]?.row||null);
+            updateOrder();
+        }
+        function startDrag(event,item,handle){
+            if(!event.isPrimary||event.button!==0)return;
+            event.preventDefault();
+            handle.focus();
+            list.setPointerCapture(event.pointerId);
+            let y=event.clientY, x=event.clientX, frame;
+            list.onpointermove=move=>{
+                x=move.clientX;
+                y=move.clientY;
+            };
+            function finish(){
+                cancelAnimationFrame(frame);
+                list.onpointermove=list.onlostpointercapture=null;
+                item.row.classList.remove('timeline-dragging');
+                if(handle.isConnected)handle.focus();
+            }
+            list.onlostpointercapture=finish;
+            item.row.classList.add('timeline-dragging');
+            function step(){
+                if(!handle.isConnected){finish();return;}
+                const edge=64;
+                if(y<edge)window.scrollBy(0,-12);
+                if(y>window.innerHeight-edge)window.scrollBy(0,12);
+                const hit=document.elementFromPoint(x,y);
+                const destination=rows.findIndex(candidate=>candidate.row.contains(hit));
+                const target=rows[destination];
+                if(target&&target!==item){
+                    const bounds=target.row.getBoundingClientRect();
+                    const towardEnd=destination>rows.indexOf(item);
+                    if(towardEnd?y>bounds.top+bounds.height/2:y<bounds.top+bounds.height/2){
+                        moveAction(item,destination);
+                    }
+                }
+                frame=requestAnimationFrame(step);
+            }
+            frame=requestAnimationFrame(step);
+        }
         function appendAction(entry={}){
             const entryId=++nextEntryId;
             const row=el('li');
@@ -1185,6 +1321,8 @@ function initializeHostDesk() {
             description.maxLength=300;
             description.value=entry.description||'';
             const buttons=el('div',undefined,'buttons');
+            const handle=el('button','Drag to reorder','secondary timeline-drag-handle');
+            handle.type='button';
             const up=el('button','Move up','secondary');
             const down=el('button','Move down','secondary');
             const remove=el('button','Remove','secondary');
@@ -1213,14 +1351,17 @@ function initializeHostDesk() {
                 ...(includeMedia?media[action.value]?.read():{})
             })};
             function move(offset){
-                const index=rows.indexOf(item);
-                const neighbor=rows[index+offset];
-                [rows[index],rows[index+offset]]=[neighbor,item];
-                if(offset<0)list.insertBefore(row,neighbor.row);
-                else list.insertBefore(neighbor.row,row);
-                updateOrder();
-                action.focus();
+                moveAction(item,rows.indexOf(item)+offset);
+                const control=offset<0?up:down;
+                (control.disabled?handle:control).focus();
             }
+            handle.onpointerdown=event=>startDrag(event,item,handle);
+            handle.onkeydown=event=>{
+                if(!['ArrowUp','ArrowDown'].includes(event.key))return;
+                event.preventDefault();
+                moveAction(item,rows.indexOf(item)+(event.key==='ArrowUp'?-1:1));
+                handle.focus();
+            };
             up.onclick=()=>move(-1);
             down.onclick=()=>move(1);
             remove.onclick=()=>{
@@ -1232,7 +1373,7 @@ function initializeHostDesk() {
                 add.focus();
             };
             buttons.append(up,down,remove);
-            row.append(heading,inputs,...Object.values(media).map(panel=>panel.wrapper),buttons);
+            row.append(heading,handle,inputs,...Object.values(media).map(panel=>panel.wrapper),buttons);
             rows.push(item);
             list.append(row);
             updateOrder();

@@ -743,6 +743,7 @@ class RoomFeatures(RequestHistory):
                                       'reactions': reactions}, 'truncated': False}
 
     def room_state(self, sid):
+        announcement = self.meta('latest_announcement', {})
         guest = self.guest_id(sid)
         profile = self.db.execute('SELECT * FROM guests WHERE id=?', (guest,)).fetchone()
         current = self.db.execute("SELECT id FROM requested_plays WHERE outcome='observing' ORDER BY id DESC LIMIT 1").fetchone()
@@ -813,6 +814,8 @@ class RoomFeatures(RequestHistory):
                     'google_configured': announcement_audio.configured(),
                 } if host else {},
                 'announcement_library': self.meta('announcement_library', {}) if host else {},
+                'latest_announcement': ({'name': announcement['name'], 'played_at': announcement['played_at']}
+                                        if announcement.get('gathering') == self.meta('gathering') else None),
                 'announcement_playback': self.announcement_state() if host else {},
                 'timeline_playback': self.timeline_state() if host else {},
                 'active_gathering': self.meta('active_gathering_profile', {}) if host else {},

@@ -164,3 +164,7 @@
 #host .host-guest-tools{margin-top:16px}
 .profile-background .buttons + .buttons{margin-top:12px}
 .host-playback-library .layout{grid-template-columns:minmax(0,1fr)}
+
+.timeline-drag-handle{touch-action:none;cursor:grab;margin-bottom:10px}
+.timeline-dragging{outline:2px solid currentColor}
+.timeline-dragging .timeline-drag-handle{cursor:grabbing}

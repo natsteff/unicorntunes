@@ -109,6 +109,7 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures,
         self.background_pending = None
         self.startup_pending = None
         self.startup_settle_until = 0
+        self.spotify_status_retry = None
         self.background_shuffle_command = None
         self.shuffle_disable_retry = None
         self.spotify_request_verification = None
@@ -328,7 +329,8 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures,
         return False
 
     def poll(self, force=False):
-        self.poll_timeline()
+        if not self.spotify_status_retry:
+            self.poll_timeline()
         if not force and time.monotonic() < self.next_poll:
             return
         with self.diagnostics.operation():
@@ -375,6 +377,17 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures,
             try:
                 state = self.api.call('/me/player')
             except f.Failure as error:
+                if self.enabled and error.status is not None and 500 <= error.status < 600:
+                    retry = self.spotify_status_retry
+                    if retry is None:
+                        retry = self.spotify_status_retry = {'device': self.device, 'attempts': 0}
+                    if retry['attempts'] < 3:
+                        delay = 2 ** retry['attempts']
+                        retry['attempts'] += 1
+                        self.reason = 'Spotify playback status temporarily unavailable. Retrying before sending requests.'
+                        self.next_poll = time.monotonic() + delay
+                        return
+                    raise
                 if ((self.spotify_request_verification and self.enabled and
                      time.monotonic() < self.spotify_request_verification['deadline']) or
                         (self.shuffle_disable_retry and self.enabled and error.status == 404 and
@@ -384,6 +397,13 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures,
                     self.next_poll = time.monotonic() + 1
                     return
                 raise
+            if self.spotify_status_retry:
+                actual = (state.get('device') or {}).get('id')
+                if self.enabled and (actual != self.device or actual != self.spotify_status_retry['device']):
+                    raise f.Failure('Spotify did not confirm the same playback device after a status error. Check the player and restart handoff.')
+                self.spotify_status_retry = None
+                if self.enabled:
+                    self.reason = ''
             if (self.enabled and self.shuffle_disable_retry and
                     time.monotonic() < self.shuffle_disable_retry['deadline'] and
                     not (state.get('device') or {}).get('id')):
@@ -496,6 +516,7 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures,
             self.db.execute("UPDATE songs SET state='accepted' WHERE id=?", (row['id'],))
             self.db.commit()
         except f.Failure as error:
+            self.spotify_status_retry = None
             self.error = str(error)
             self.reason = str(error)
             self.startup_pending = None
@@ -1061,12 +1082,32 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures,
             return {'ok': True}
         if route.startswith('/api/host/') and not session['host']:
             raise PermissionError('Host access required.')
+        if self.spotify_status_retry and route in (
+            '/api/host/start', '/api/host/gathering', '/api/host/pause', '/api/host/resume',
+            '/api/host/skip', '/api/host/clear-queue', '/api/host/end-session',
+            '/api/host/player-restart', '/api/host/reconcile', '/api/host/announcement-play',
+            '/api/host/timeline-run', '/api/host/timeline-test-request', '/api/host/announcement-play-saved',
+            '/api/host/spotify-volume',
+        ):
+            raise f.Failure('Wait for Spotify playback status to recover before changing playback.')
         if self.timeline_media_active() and route in (
             '/api/host/start', '/api/host/gathering', '/api/host/stop', '/api/host/pause', '/api/host/resume',
             '/api/host/skip', '/api/host/clear-queue', '/api/host/end-session', '/api/host/settings',
             '/api/host/player-restart', '/api/host/reconcile',
         ):
             raise f.Failure('Wait for the current announcement to finish.')
+        if route == '/api/host/announcement-play-saved':
+            return self.play_saved_announcement(body)
+        if route == '/api/host/announcement-library-save':
+            identifier, title = body.get('audio_id'), body.get('title')
+            if not isinstance(title, str) or not 1 <= len(title.strip()) <= 200:
+                raise f.Failure('Enter an announcement title of up to 200 characters.')
+            if not announcement_audio.audio_path(self.data, identifier).is_file():
+                raise f.Failure('The uploaded announcement could not be found.')
+            library = self.meta('announcement_library', {})
+            library[identifier] = title.strip()
+            self.set_meta('announcement_library', library)
+            return {'ok': True}
         if route == '/api/host/announcement-play':
             if self.timeline_spotify:
                 raise f.Failure('Wait for the current cue to finish.')
@@ -1200,6 +1241,7 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures,
             else:
                 self.start_session(device, accepting)
         elif route == '/api/host/stop':
+            self.spotify_status_retry = None
             self.mark_manual_playback_stop()
             self.background_armed = False
             self.background_pending = None

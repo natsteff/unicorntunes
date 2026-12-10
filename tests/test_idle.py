@@ -43,6 +43,39 @@ class IdleRecoveryTests(unittest.TestCase):
         self.assertEqual(len(self.writes()),1)
         self.assertEqual(self.writes()[0][0],'/me/player/play')
 
+    def test_transient_status_failure_preserves_session_and_waits_for_same_player(self):
+        self.end_track()
+        self.app.submit(self.sessions[0], B)
+        gathering = self.app.meta('gathering')
+        original = self.api.call
+
+        def temporary_error(path, *args, **kwargs):
+            if path == '/me/player':
+                raise f.Failure('Temporary status failure', status=500)
+            return original(path, *args, **kwargs)
+
+        with patch.object(self.api, 'call', side_effect=temporary_error):
+            self.app.poll(True)
+        self.assertTrue(self.app.enabled)
+        self.assertTrue(self.app.spotify_status_retry)
+        self.assertEqual(self.app.queue('')[0]['state'], 'waiting')
+        self.assertFalse(self.writes())
+        self.app.poll(True)
+        self.assertIsNone(self.app.spotify_status_retry)
+        self.assertEqual(self.app.meta('gathering'), gathering)
+        self.assertEqual(self.app.queue('')[0]['state'], 'accepted')
+        self.assertEqual(len(self.writes()), 1)
+
+    def test_status_recovery_refuses_a_different_player(self):
+        self.end_track()
+        with patch.object(self.api, 'call', side_effect=f.Failure('Temporary status failure', status=502)):
+            self.app.poll(True)
+        self.api.state['device'] = {'id': 'other'}
+        self.app.poll(True)
+        self.assertFalse(self.app.enabled)
+        self.assertIsNone(self.app.spotify_status_retry)
+        self.assertFalse(self.writes())
+
     def test_mid_track_or_explicit_pause_does_not_autostart(self):
         self.app.submit(self.sessions[0],B)
         self.app.enabled,self.app.device=True,'speaker'

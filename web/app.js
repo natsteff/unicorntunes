@@ -58,6 +58,14 @@ async function refreshAfterPlaybackAction(){
 }
 function render(){
 const pageSwitch=$('host-page-switch'),brand=$('brand-home');
+const announcement=$('latest-announcement'), latest=state.latest_announcement;
+announcement.hidden=!latest||location.pathname!=='/';
+if(!announcement.hidden){
+    const playedAt=new Date(latest.played_at*1000).toLocaleTimeString([], {
+        hour:'numeric',minute:'2-digit',timeZone:state.room?.timezone
+    });
+    announcement.textContent='Latest announcement · '+latest.name+' · '+playedAt;
+}
 const showSwitch=state.host&&['/','/host'].includes(location.pathname);
 const destination=location.pathname==='/host'?'Guest Page':'Host Desk';
 const destinationPath=location.pathname==='/host'?'/':'/host';

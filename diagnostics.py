@@ -156,6 +156,7 @@ class DiagnosticFeatures:
 
     def dispatch_reason(self):
         if not self.enabled:return 'session_stopped'
+        if self.spotify_status_retry:return 'spotify_status_retry'
         if self.background_pending:return 'background_confirmation'
         if self.db.execute("SELECT 1 FROM songs WHERE state IN ('sending','accepted','queued','uncertain')").fetchone():return 'handoff_unresolved'
         if self.local_active:return 'local_request_active'
