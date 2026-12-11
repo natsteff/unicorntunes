@@ -40,12 +40,15 @@ jobs:
           docker build --build-arg APP_VERSION="$version" -t unicorntunes:ci-smoke .
           # Validate the shipped helper files even though startup can run without them.
           docker run --rm unicorntunes:ci-smoke python -c 'from pathlib import Path; from library_agent import HELPER_FILES, PLAYBACK_FILES, helper_digest; helper_digest(Path("/app"), HELPER_FILES); helper_digest(Path("/app"), PLAYBACK_FILES)'
-          docker run -d --name unicorntunes-ci-smoke unicorntunes:ci-smoke
+          docker run -d --name unicorntunes-ci-smoke --read-only --tmpfs /tmp:size=16m,mode=1777 \
+            -e FOXTUNES_PUBLIC_URL=http://127.0.0.1:8863 \
+            -e SPOTIFY_CLIENT_ID=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa unicorntunes:ci-smoke
           trap 'docker logs unicorntunes-ci-smoke; docker rm -f -v unicorntunes-ci-smoke' EXIT
           for attempt in {1..20}; do
-            if docker exec unicorntunes-ci-smoke python -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8863/healthz", timeout=2).read()'; then
+            if docker exec unicorntunes-ci-smoke python -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8863/healthz", timeout=2).read()' >/dev/null 2>&1; then
               exit 0
             fi
+            if [[ $(docker inspect --format '{{.State.Running}}' unicorntunes-ci-smoke) != true ]]; then exit 1; fi
             sleep 2
           done
           exit 1
