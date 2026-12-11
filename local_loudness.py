@@ -174,7 +174,7 @@ def cancel():
 def run_ffmpeg(args,state):
     if (state/'cancel').exists():raise Cancelled()
     result=subprocess.run(['ffmpeg','-nostdin','-hide_banner','-nostats','-threads','1','-filter_threads','1']+args,
-                          capture_output=True,text=True,timeout=1800)
+                          capture_output=True,encoding="utf-8",errors="replace",timeout=1800)
     if (state/'cancel').exists():raise Cancelled()
     if result.returncode:raise ValueError('FFmpeg could not analyze this file.')
     try:

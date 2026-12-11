@@ -181,3 +181,10 @@
 .timeline-dragging .timeline-drag-handle{cursor:grabbing}
 
 .timeline-clip-filename{overflow-wrap:anywhere}
+
+#host-panel-player > .host-card { margin-bottom: 12px; }
+#host-panel-player > .host-card > h4 { margin-bottom: 12px; }
+#host-panel-player .host-settings-form > [role="status"]:empty,
+#host-panel-player .host-settings-form [role="status"]:empty { display: none; }
+#host-library-role-form + .host-maintenance { margin: 12px 0; }
+#host-library-preview-status progress { width: min(100%, 16rem); vertical-align: middle; }

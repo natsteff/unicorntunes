@@ -100,7 +100,9 @@ We recommend a dedicated Spotify Premium account for UnicornTunes. Use it for bo
 3. Open **Host Desk → Playback → Refresh players** and select the new player. Click **Start session** when ready. If another session is running, **Move session here** transfers it and keeps the shared queue.
 4. On the Guest Page, request one Spotify track and check that it plays on the selected board. Reboot the player once and confirm Soloist starts without an SSH login. Manual session start is available with Spotify Connect alone.
 
-If a player appears in Spotify’s device picker but is missing or offline in Host Desk, verify the account in **Setup & troubleshooting → Connected Spotify account**. When it’s safe to switch audio away from the current player, try playing a track directly on the missing player from Spotify, then click **Refresh players** in Host Desk. If the player is also missing in Spotify, check the Soloist user service’s journal privately. A log saying **waiting for login** means pairing is still needed. [Spotify Soloist authentication](https://developer.spotify.com/documentation/soloist/concepts/authentication)
+If Host Desk shows **reachable, missing from Spotify**, the linked player responded over its managed connection. The Spotify account authorized in UnicornTunes did not list it. Check **Setup & troubleshooting → Connected Spotify account** and the Soloist user service’s journal. If the current boot is still waiting for login, use Soloist’s pairing flow as the audio user with the service’s existing data directory and the account authorized in UnicornTunes. [Spotify Soloist authentication](https://developer.spotify.com/documentation/soloist/concepts/authentication)
+
+Refresh players after pairing. If you test playback from another Spotify app on the same account, selecting the board can move audio away from a session already playing elsewhere.
 
 ## 4. Add the managed connection
 

@@ -64,7 +64,8 @@ def inventory(root, state):
             files[relative] = {'size':before[0], 'sha256':checksum, 'measured':compatible,
                                'measurement':{key:entry[key] for key in ('version','input_lufs','true_peak','sha256')}
                                if compatible else None}
-    return {'files':files, 'free_bytes':shutil.disk_usage(root).free}
+    block_size = os.statvfs(root).f_frsize
+    return {'files':files, 'free_bytes':shutil.disk_usage(root).free, 'block_size':block_size}
 
 
 def safe_path(root, relative):
@@ -89,6 +90,12 @@ def valid_measurement(entry):
     return (isinstance(entry, dict) and entry.get('version') == ANALYSIS_VERSION
             and all(type(entry.get(key)) in (int, float) and math.isfinite(entry[key])
                     for key in ('input_lufs', 'true_peak')))
+
+
+def staging_bytes(sizes, block_size, metadata_entries=0, metadata_bytes=0):
+    block = max(1, block_size)
+    return (sum((size + block - 1) // block * block for size in sizes)
+            + metadata_bytes + metadata_entries * block)
 
 
 def apply_changes(root, state, request, stream):
@@ -119,8 +126,10 @@ def apply_changes(root, state, request, stream):
             raise ValueError('The destination library changed. Preview again.')
         if len(expected.keys() - set(removed) | incoming.keys()) > MAX_ENTRIES:
             raise ValueError('The resulting library would exceed the 1000-file limit.')
-        if sum(item[0] for item in incoming.values()) > current['free_bytes']:
-            raise ValueError('Not enough drive space to stage all transfers.')
+        required = staging_bytes((item[0] for item in incoming.values()), current['block_size'],
+                                 len(incoming) + len(removed) + len(request.get('measurements', {})) + 2)
+        if required > current['free_bytes']:
+            raise ValueError(f'Not enough Child drive space for staging: {required} bytes required, {current["free_bytes"]} available.')
         with tempfile.TemporaryDirectory(prefix='stage-', dir=work_root) as staging:
             staged = {}
             for index, (path, (remaining, checksum)) in enumerate(incoming.items()):

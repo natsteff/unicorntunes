@@ -22,6 +22,16 @@ class LoudnessTests(unittest.TestCase):
         (self.root/'song.wav').write_bytes(b'original')
     def tearDown(self):self.temp.cleanup()
 
+    def test_ffmpeg_measurement_survives_legacy_metadata_bytes(self):
+        import sys
+
+        run = subprocess.run
+        fixture = "import sys; sys.stderr.buffer.write(bytes([255]) + b'\\n{\"input_i\": \"-14\", \"input_tp\": \"-2\"}\\n')"
+        with patch('local_loudness.subprocess.run',
+                   side_effect=lambda _, **options: run([sys.executable, '-c', fixture], **options)):
+            report = loud.run_ffmpeg([], self.state)
+        self.assertEqual(report, {'input_i':'-14', 'input_tp':'-2'})
+
     def test_incremental_add_change_delete_rename_and_target_changes(self):
         with patch('local_loudness.measure',return_value={'input_i':'-10','input_tp':'-2'}) as measure:
             self.assertEqual(loud.analyze(SONG,self.root,self.state),'analyzed')

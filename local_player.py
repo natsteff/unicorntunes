@@ -15,7 +15,7 @@ import time
 import threading
 
 import foxtunes as f
-from library_agent import PLAYBACK_FILES, RELEASE_TAG, helper_digest
+from library_agent import PLAYBACK_FILES, RELEASE_TAG, helper_digest, staging_bytes
 from mpd_agent import AGENT_VERSION
 
 LOCAL=re.compile(r'^local:[a-f0-9]{64}$')
@@ -166,6 +166,7 @@ class LocalPlayback:
         self.soloist_status_due = 0
         self.boot_probe = None
         self.boot_probe_devices = {}
+        self.linked_reachability = {}
         self.artist_catalog_cache = {}
         self.library_preview_job = None
         self.library_verification_jobs = {}
@@ -420,7 +421,13 @@ class LocalPlayback:
         replaced = sorted(path for path in source.keys() & destination.keys()
                           if source[path]['sha256'] != destination[path]['sha256'])
         removed = sorted(destination.keys() - source.keys())
-        required = sum(source[path]['size'] for path in added + replaced)
+        paths = added + replaced
+        block = child.get('block_size', 1)
+        measurements = sum(bool(item.get('measurement')) and
+                           (path in paths or not destination.get(path, {}).get('measured'))
+                           for path, item in source.items())
+        overhead = len(paths) + len(removed) + measurements + 2 if paths or removed or measurements else 0
+        required = staging_bytes((source[path]['size'] for path in paths), block, overhead if block > 1 else 0)
         return {'added':added, 'replaced':replaced, 'removed':removed,
                 'unchanged':len(source)-len(added)-len(replaced),
                 'required_bytes':required, 'free_bytes':child['free_bytes'],
@@ -647,7 +654,8 @@ class LocalPlayback:
         connections[device] = dict(parent.config)
         if connections != job['connections']:
             raise f.Failure('The player connections changed. Run a fresh preview.')
-        job['phase'] = 'syncing'
+        started = time.monotonic()
+        job.update(phase='syncing', progress={'stage':'Checking Parent inventory'})
 
         def sync():
             results = []
@@ -662,6 +670,7 @@ class LocalPlayback:
                         result['error'] = row.get('error') or 'Not enough drive space.'
                         continue
                     provider = children[row['device']]
+                    job['progress'] = {'stage':'Checking Child inventory', 'child':row['name']}
                     try:
                         if not self.library_idle():
                             raise f.Failure('Playback started. This Child is still pending.')
@@ -676,14 +685,20 @@ class LocalPlayback:
                                         if item.get('measurement') and
                                         (path in incoming or not current['files'].get(path, {}).get('measured'))}
                         if incoming or changes['removed'] or measurements:
-                            if changes['required_bytes'] > shutil.disk_usage(self.data).free:
-                                raise f.Failure('The Docker data volume does not have enough transfer space.')
                             with tempfile.TemporaryFile(dir=self.data, buffering=0) as payload:
                                 header = {'expected':self.library_signature(current), 'incoming':incoming,
                                           'removed':changes['removed'],
                                           'measurements':measurements}
-                                payload.write((json.dumps(header)+'\n').encode())
-                                for path, (length, checksum) in incoming.items():
+                                manifest = (json.dumps(header)+'\n').encode()
+                                required = staging_bytes([sum(length for length, _ in incoming.values()) + len(manifest)],
+                                                         os.statvfs(self.data).f_frsize)
+                                available = shutil.disk_usage(self.data).free
+                                if required > available:
+                                    raise f.Failure(f'The Docker data volume needs {required} staging bytes; {available} available.')
+                                payload.write(manifest)
+                                for completed, (path, (length, checksum)) in enumerate(incoming.items()):
+                                    job['progress'] = {'stage':'Reading Parent files', 'child':row['name'],
+                                                       'completed':completed, 'total':len(incoming)}
                                     start = payload.tell()
                                     parent.fetch_library_file(path, payload)
                                     if payload.tell()-start != length:
@@ -697,8 +712,11 @@ class LocalPlayback:
                                     raise f.Failure('The Child is playing local audio. Stop it before syncing.')
                                 with self.lock:
                                     self.set_player_index_scan(row['device'], True)
+                                job['progress'] = {'stage':'Transferring, verifying, and applying files', 'child':row['name'],
+                                                   'completed':len(incoming), 'total':len(incoming)}
                                 result.update(provider.apply_library_changes(payload))
                         result['skipped'] = changes['unchanged']
+                        job['progress'] = {'stage':'Refreshing the Child index', 'child':row['name']}
                         with self.lock:
                             scan = self.scan_local(provider)
                         if scan.get('loudness_error'):
@@ -708,7 +726,8 @@ class LocalPlayback:
             except (f.Failure, OSError, ValueError, KeyError) as error:
                 job.update(error=str(error), phase='failed')
             else:
-                job.update(results=results, phase='finished', pending=any(row.get('error') for row in results))
+                job.update(results=results, phase='finished', elapsed_seconds=round(time.monotonic()-started),
+                           pending=any(row.get('error') for row in results))
 
         threading.Thread(target=sync, daemon=True).start()
         return {'phase':'syncing'}
@@ -735,6 +754,7 @@ class LocalPlayback:
                 source = self.sync_library_inventory(parent)
                 with self.lock:
                     self.save_library_filenames(device, source)
+                source_signature = self.library_signature(source)
                 missing = sorted(path for path, item in source['files'].items() if not item['measured'])
                 results = []
                 signatures = {}
@@ -748,15 +768,27 @@ class LocalPlayback:
                         try:
                             destination = self.sync_library_inventory(provider)
                             result.update(self.library_difference(source, destination))
+                            incoming = {path:source_signature[path] for path in result['added']+result['replaced']}
+                            header = {'expected': self.library_signature(destination), 'incoming':incoming,
+                                      'removed':result['removed'], 'measurements':{path:item['measurement']
+                                           for path,item in source['files'].items() if item.get('measurement') and
+                                           (path in incoming or not destination['files'].get(path, {}).get('measured'))}}
+                            size = 0
+                            if incoming or header['removed'] or header['measurements']:
+                                size = sum(length for length, _ in incoming.values()) + len((json.dumps(header)+'\n').encode())
+                            result['docker_required_bytes'] = staging_bytes([size], os.statvfs(self.data).f_frsize)
+                            result['docker_free_bytes'] = shutil.disk_usage(self.data).free
+                            if result['docker_required_bytes'] > result['docker_free_bytes']:
+                                result['error'] = 'Not enough Docker staging space.'
                             signatures[key] = self.library_signature(destination)
-                        except f.Failure as error:
+                        except (f.Failure, OSError) as error:
                             result['error'] = str(error)
                     results.append(result)
             except (f.Failure, KeyError, TypeError) as error:
                 job.update(error=str(error), phase='failed')
             else:
                 job.update(children=results, missing_measurements=missing, phase='ready',
-                           parent_files=sorted(source['files']), source_signature=self.library_signature(source),
+                           parent_files=sorted(source['files']), source_signature=source_signature,
                            child_signatures=signatures)
 
         threading.Thread(target=run, daemon=True).start()
@@ -1051,6 +1083,11 @@ class LocalPlayback:
             self.boot_probe = None
             if probe['connection'] is self.linked_player(probe['device']):
                 self.update_shutdown_probe(probe['device'], probe['result'])
+                result = probe['result']
+                if result.get('boot_id') or result.get('reachable') or result.get('upgrade_required'):
+                    self.linked_reachability[probe['device']] = (probe['connection'], time.monotonic())
+                else:
+                    self.linked_reachability.pop(probe['device'], None)
                 if probe['result'].get('upgrade_required'):
                     self.update_boot_status(probe['device'], '', 'Playback helper update needed.')
                 else:
@@ -1092,6 +1129,10 @@ class LocalPlayback:
                 probe['result'] = {}
 
         threading.Thread(target=read_boot, daemon=True).start()
+
+    def linked_player_recently_reachable(self, device):
+        provider, checked = self.linked_reachability.get(device, (None, 0))
+        return provider is not None and provider is self.linked_player(device) and time.monotonic() - checked < 45
 
     def end_session_device(self):
         return (self.startup_pending or {}).get('device') or self.device

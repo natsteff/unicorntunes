@@ -98,11 +98,13 @@ class ObservedSpotify:
         with diag.operation():
             started = time.monotonic()
             before = self.app.diagnostic_snapshot()
+            targets = payload.get('device_ids') if path == '/me/player' and isinstance(payload, dict) else None
+            target = targets[0] if isinstance(targets, list) and len(targets) == 1 else (params or {}).get('device_id')
             try:
                 result = self.api.call(path, method, payload, params)
             except Exception as error:
                 diag.emit('spotify.operation', method=method if method in ('GET','PUT','POST','DELETE') else 'OTHER',
-                          endpoint=endpoint(path), outcome='failed', category=category(error),
+                          endpoint=endpoint(path), target_device=diag.opaque(target), outcome='failed', category=category(error),
                           status=getattr(error, 'status', None) if isinstance(getattr(error, 'status', None),int) else None,
                           provider_reason=getattr(error, 'provider_reason', None),
                           duration_ms=round((time.monotonic()-started)*1000))
@@ -134,7 +136,8 @@ class ObservedSpotify:
             if method != 'GET':
                 status = getattr(self.api, 'last_status', None)
                 diag.emit('spotify.operation', method=method if method in ('PUT','POST','DELETE') else 'OTHER',
-                          endpoint=endpoint(path), outcome='accepted', status=status if isinstance(status,int) else None,
+                          endpoint=endpoint(path), target_device=diag.opaque(target),
+                          outcome='accepted', status=status if isinstance(status,int) else None,
                           duration_ms=round((time.monotonic()-started)*1000))
             return result
 

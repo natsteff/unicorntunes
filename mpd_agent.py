@@ -107,7 +107,7 @@ OUTPUT_ACTIONS = ('output_volume_status', 'output_volume_set')
 ANNOUNCEMENT_ACTIONS = ('announcement_stage', 'announcement_ready', 'announcement_play',
                         'announcement_status', 'announcement_stop', 'announcement_cleanup')
 ANNOUNCEMENT_LIMIT = 2 * 1024 * 1024
-AGENT_VERSION = 13
+AGENT_VERSION = 14
 
 
 def announcement(mpd, request, stream):

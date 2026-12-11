@@ -110,7 +110,7 @@ function initializeHostDesk() {
       <div id="host-soloist-expiry" class="host-shutdown-callout" hidden><p id="host-soloist-expiry-text" role="status"></p><button type="button" class="secondary" id="host-soloist-jump">Soloist updates</button></div>
       <div class="host-overview">
         <div><span class="host-eyebrow">SESSION STATUS</span><h3 id="host-state">Checking session…</h3><p id="host-now"></p><p id="host-next-step" role="status"></p></div>
-        <div class="host-destination"><span class="host-eyebrow">CURRENT PLAYER</span><strong id="host-current-player">No player selected</strong><span id="host-request-state"></span><p id="host-current-gathering"></p><p id="host-account-summary" class="muted">Spotify account: checking…</p></div>
+        <div class="host-destination"><span class="host-eyebrow">CURRENT PLAYER</span><strong id="host-current-player">No player selected</strong><p id="host-observed-player" class="muted" hidden></p><span id="host-request-state"></span><p id="host-current-gathering"></p><p id="host-account-summary" class="muted">Spotify account: checking…</p></div>
       </div>
       <div class="host-navigation" role="tablist" aria-label="Host sections">
         <button id="host-tab-playback" type="button" role="tab" aria-controls="host-panel-playback" aria-selected="true">Playback</button>
@@ -249,8 +249,10 @@ function initializeHostDesk() {
               <p id="host-library-helper-status" role="status"></p>
             </div>
 
+            <p id="host-library-child-help" class="muted" hidden></p>
             <p id="host-library-role-status" role="status"></p>
           </form>
+          <details class="host-maintenance"><summary>Local library scan &amp; loudness matching</summary><div id="host-loudness-slot"></div></details>
           <section id="host-library-manager" hidden aria-labelledby="host-library-manager-title">
             <h5 id="host-library-manager-title">Local Music Manager</h5>
             <button id="host-library-read" type="button" class="secondary">Check drive space</button>
@@ -277,18 +279,16 @@ function initializeHostDesk() {
             <div id="host-library-preview-results"></div>
           </section>
         </div>
-        <div class="host-card"><h4>Waiting request limit</h4>
-          <form id="host-player-waiting-limit" class="host-settings-form">
-            <label for="host-waiting-limit">Waiting requests per guest</label>
-            <input type="number" id="host-waiting-limit" min="1" max="1000">
-            <p class="muted">Leave blank to use the default of 20. A gathering can override this limit.</p>
-            <p id="host-waiting-limit-status" role="status"></p>
-          </form>
-        </div>
         <div class="host-card" id="host-announcement-upload-card"><h4>Announcements</h4>
           <p>MP3s uploaded here go into the shared announcement library. Use Announcements in Playback to play them on the current linked player.</p>
         </div>
-        <div class="host-card"><h4>Request blocklists</h4>
+        <div class="host-card"><h4>Guest request rules</h4>
+          <form id="host-player-waiting-limit" class="host-settings-form">
+            <label for="host-waiting-limit">Waiting requests per guest</label>
+            <input type="number" id="host-waiting-limit" min="1" max="1000">
+            <p class="muted">Caps how many requests each guest can have waiting at once. Leave blank for 20. A gathering can override this limit.</p>
+            <p id="host-waiting-limit-status" role="status"></p>
+          </form>
           <form id="host-player-blocklists" class="host-settings-form">
             <label for="host-blocked-tracks">Blocked tracks (one per line)</label>
             <textarea id="host-blocked-tracks" aria-describedby="host-blocked-tracks-help"></textarea>
@@ -323,7 +323,7 @@ function initializeHostDesk() {
           <p class="muted">Leave blank to use the default welcome.</p><p id="host-player-welcome-current" class="muted"></p>
           <div class="buttons"><button type="button" class="secondary" id="host-player-welcome-restore">Reset to default</button></div>
         </form><p id="host-player-welcome-status" role="status"></p></div>
-        <div class="host-card"><h4>Power-on behavior</h4>
+        <div class="host-card" id="host-power-card" hidden><h4>Power-on behavior</h4>
           <form id="host-player-power-form" class="host-settings-form">
             <label><input type="checkbox" id="host-player-power"> Start session on power-on</label>
             <p class="muted">When its amp boots the linked Unicorn Player, the player can start its own session once Soloist is available.</p>
@@ -352,7 +352,6 @@ function initializeHostDesk() {
             </form>
           </div>
           <p class="muted">Use the stereo’s physical volume knob or remote for the final speaker level.</p>
-          <details class="host-maintenance"><summary>Local library scan &amp; loudness matching</summary><div id="host-loudness-slot"></div></details>
         </section>
         <div id="host-local-slot"></div>
         <div class="host-card" id="host-playback-helper-card" hidden>
@@ -453,7 +452,14 @@ function initializeHostDesk() {
     controls.querySelectorAll('[data-host-guest-tool]').forEach(button=>{
         button.onclick=()=>$(guestToolButtons[button.dataset.hostGuestTool]).click();
     });
-    $('host-loudness-link').onclick=()=>$('host-loudness-slot').closest('details').open=true;
+    function openLibraryAnalysis(event){
+        event?.preventDefault();
+        const panel=$('host-loudness-slot').closest('details');
+        panel.open=true;
+        panel.querySelector('summary').focus();
+        panel.scrollIntoView({block:'nearest'});
+    }
+    $('host-loudness-link').onclick=openLibraryAnalysis;
     controls.querySelectorAll('[data-host-volume]').forEach(button=>{
         button.onclick=()=>{
             select('player');
@@ -534,6 +540,10 @@ function initializeHostDesk() {
         $('host-now').textContent=current.now?(current.now.playing?'Playing: ':'Paused: ')+current.now.name+(current.now.artists?' · '+current.now.artists:''): 'No current track reported.';
         const options=Array.from($('devices').options);
         $('host-current-player').textContent=options.find(option=>option.value===current.device)?.textContent|| (current.device?(current.player_names?.[current.device]||'Saved player')+' · refresh to check availability':'No player selected');
+        const observed=current.observed_device;
+        const observedName=options.find(option=>option.value===observed)?.dataset.name||current.player_names?.[observed]||'another Spotify device';
+        $('host-observed-player').hidden=!(observed&&observed!==current.device);
+        $('host-observed-player').textContent='Spotify reports playback on '+observedName+'.';
         $('host-request-state').textContent=current.accepting?'Guest requests open':'Guest requests paused';
         const next=current.error||health.reason||(health.stale?'Playback status is stale. Open Setup & troubleshooting to check player health.':!current.spotify_connected?'Connect Spotify in Setup & troubleshooting.':running?(health.idle?'Ready for the next request.':'Use Pause, Next track or Stop handoff below. No restart needed for each song.'):'Choose a player, then Start session. Any music already playing may continue.');
         $('host-next-step').textContent=next;
@@ -560,7 +570,8 @@ function initializeHostDesk() {
             if(!section.contains($('host-settings-device')))section.toggleAttribute('inert',!selected);
         }
         const unavailable=!option||option.dataset.unavailable==='true';
-        $('host-settings-availability').textContent=option&&unavailable?
+        $('host-settings-availability').textContent=option?.dataset.availability==='spotify_missing'?
+            'The linked player responds, but the authorized Spotify account has not listed it. Check Soloist login and pairing.':option&&unavailable?
             'Saved settings are available. Live controls require the player to appear in Spotify.':'';
         for(const id of ['local-test','local-scan','loudness-refresh','loudness-cancel','loudness-enabled','loudness-target',
             'loudness-output','host-helper-check','host-refresh-volumes']){
@@ -1557,7 +1568,7 @@ function initializeHostDesk() {
         const hidden=[], entries=[];
         for(const option of options){
             const name=current.player_aliases?.[option.value]||option.dataset.reportedName;
-            const suffix=option.dataset.availability==='offline'?' · Offline':
+            const suffix=option.dataset.availability==='spotify_missing'?' · Missing from Spotify':option.dataset.availability==='offline'?' · Offline':
                 option.dataset.availability==='unknown'?' · Availability unknown':'';
             const browser=/^Web Player(?: \([^()]+\))?$/i.test(option.dataset.reportedName);
             if((visibility[option.value]??!browser)===false){
@@ -1598,7 +1609,7 @@ function initializeHostDesk() {
             const name=current.player_aliases?.[option.value]||reported;
             option.dataset.name=name;
             const availability=option.dataset.availability;
-            option.textContent=name+(availability==='offline'?' · offline':availability==='unknown'?' · availability unknown':
+            option.textContent=name+(availability==='spotify_missing'?' · reachable, missing from Spotify':availability==='offline'?' · offline':availability==='unknown'?' · availability unknown':
                 option.dataset.active==='true'?' · active':'');
         }
         const option=settingsOption(), device=option?.value||'';
@@ -1694,6 +1705,13 @@ function initializeHostDesk() {
         $('host-library-manager').hidden=saved!=='parent';
         $('host-library-preview-warning').hidden=!(current.enabled||current.now?.playing||
             current.handoff?.status==='Starting'||(device&&previewRunningDevice===device));
+        const childHelp=$('host-library-child-help');
+        const parentId=Object.keys(current.local_library_roles||{}).find(id=>current.local_library_roles[id]==='parent');
+        const parentName=Array.from($('devices').options).find(option=>option.value===parentId)?.dataset.name||
+            current.player_names?.[parentId]||'the Parent player';
+        childHelp.hidden=saved!=='child';
+        childHelp.textContent=parentId?'Select '+parentName+' in Player settings, then open Local Music Manager to preview sync and manage the shared library.':
+            'Assign a Parent player to preview sync and manage the shared library in its Local Music Manager.';
         const parent=saved==='parent'?device:'';
         if(libraryIndexDevice!==parent){
             libraryIndexDevice=parent;
@@ -1833,11 +1851,24 @@ function initializeHostDesk() {
         }finally{button.disabled=false;}
     };
 
-    $('host-library-analysis-link').onclick=()=>$('host-loudness-slot').closest('details').open=true;
+    $('host-library-analysis-link').onclick=openLibraryAnalysis;
     async function waitForLibraryJob(device, job, trackUpload=false){
         while(['running','syncing'].includes(job.phase)&&(trackUpload||selectedDevice()===device)){
             if(trackUpload&&selectedDevice()===device)$('host-library-preview-status').textContent=
                 job.refreshing_index?'Refreshing indexed music…':'Uploading: '+(job.completed||0)+' of '+job.total+' files.';
+            if(!trackUpload&&selectedDevice()===device&&job.progress){
+                const {stage,child,completed,total}=job.progress;
+                const status=$('host-library-preview-status');
+                status.textContent=(child?child+' · ':'')+stage+'…';
+                if(stage==='Reading Parent files'&&total){
+                    status.append(' '+completed+' of '+total+' read, '+(total-completed)+' remaining. ');
+                    const meter=el('progress');
+                    meter.max=total;
+                    meter.value=completed;
+                    meter.setAttribute('aria-label','Files read from Parent');
+                    status.append(meter);
+                }
+            }
             await new Promise(resolve=>setTimeout(resolve,1500));
             job=await api('/api/host/local-library-preview-status',{device});
         }
@@ -1848,6 +1879,7 @@ function initializeHostDesk() {
         const status=$('host-library-preview-status');
         status.textContent=job.warning||(job.upload?'Upload batch finished.':
             job.pending?'Sync finished with pending Children.':'Library operation finished.');
+        if(job.elapsed_seconds!==undefined)status.append(' Elapsed time '+job.elapsed_seconds+' seconds.');
         if(job.remind_analysis)status.append(' When you’re done uploading, open library scan and loudness analysis and choose Scan library changes.');
         const results=$('host-library-preview-results');
         results.replaceChildren();
@@ -1904,7 +1936,8 @@ function initializeHostDesk() {
             if(selectedDevice()===device){
                 if(job.results)job.results.push(...excluded);
                 showLibraryOutcome(job);
-                if(job.remind_analysis)loadLibraryIndex(device);
+                if(job.elapsed_seconds!==undefined)status.append(' Elapsed time '+job.elapsed_seconds+' seconds.');
+        if(job.remind_analysis)loadLibraryIndex(device);
                 input.value='';
             }
         }catch(error){if(selectedDevice()===device)status.textContent=error.message;}
@@ -1935,8 +1968,11 @@ function initializeHostDesk() {
                 return details;
             }
             if(job.missing_measurements.length){
-                results.append(el('p','Complete Parent loudness analysis before syncing.'),
-                    fileList('Parent files missing compatible measurements',job.missing_measurements));
+                const analysis=el('button','Open Parent loudness analysis','secondary');
+                analysis.type='button';
+                analysis.onclick=openLibraryAnalysis;
+                results.append(el('p','We recommend running loudness analysis on the Parent before syncing so Children can reuse its measurements. If you sync now, you may need to analyze the missing files on both the Parent and its Children.'),
+                    analysis,fileList('Parent files missing compatible measurements',job.missing_measurements));
             }
             if(!job.children.length)results.append(el('p','No Child players assigned.'));
             if(job.parent_files.length){
@@ -1970,6 +2006,11 @@ function initializeHostDesk() {
                         fileList('Child-only files that would be removed',child.removed),
                         el('p',child.unchanged+' unchanged. '+(child.enough_space?'Enough space for staging.':'Not enough free space to stage these files.')));
                 }
+                const sizes=new Intl.NumberFormat();
+                if(child.required_bytes!==undefined)row.append(el('p',
+                    'Child staging needs '+sizes.format(child.required_bytes)+' bytes with '+sizes.format(child.free_bytes)+' available.'));
+                if(child.docker_required_bytes!==undefined)row.append(el('p',
+                    'Docker staging needs '+sizes.format(child.docker_required_bytes)+' bytes with '+sizes.format(child.docker_free_bytes)+' available.'));
                 results.append(row);
             }
         }catch(error){if(selectedDevice()===device)status.textContent=error.message;}
@@ -2088,6 +2129,12 @@ function initializeHostDesk() {
             heading==='What should we play next?'&&!accent);
         modeAutosave.sync();
         welcomeAccent.value=draft?.restore?(name||''):draft?.accent??(value?.trim()?(current.player_accents?.[selected]||''):(name||''));
+        const powerCard=$('host-power-card');
+        powerCard.hidden=!localSettingsFor(selected,current)?.enabled;
+        if(powerCard.dataset.device!==selected){
+            powerCard.dataset.device=selected;
+            $('host-helper-status').textContent='';
+        }
         power.checked=powerAutosave.draft()?.enabled??(current.player_auto_start?.[selected]!==false);
         $('host-player-welcome-current').textContent='Default: '+(inherited||'Unavailable')+' · Current: '+(value||inherited||'Unavailable');
         $('host-player-power-status').textContent=current.boot_start_status?.[selected]?.message||'';
@@ -2183,8 +2230,11 @@ function initializeHostDesk() {
         const ending=busy||progress?.phase==='waiting';
         const complete=!ending&&ended&&!recorded.pause_warning;
         const capability=endShutdownCapability(current,device,!ending&&!complete);
-        const canShutdown=capability?.supported===true;
-        button.disabled=!device||ending||complete||capability?.pending===true;
+        const reported=Array.from($('devices').options).find(option=>option.value===device)?.dataset.availability;
+        const canShutdown=capability?.supported===true&&(reported==='online'||reported==='spotify_missing');
+        const hasSessionWork=current.enabled||current.handoff?.status==='Starting'||current.queue?.length||
+            current.active_gathering?.id||current.now?.source==='local'||(current.now?.playing&&current.observed_device===device);
+        button.disabled=!device||ending||complete||capability?.pending===true||!(hasSessionWork||canShutdown);
         choice.disabled=button.disabled;
         $('host-end-shutdown-choice').hidden=!canShutdown||ending||complete;
         button.textContent=ending?'Ending Session…':complete?'Session Ended':'End Session';
@@ -2299,7 +2349,9 @@ function initializeHostDesk() {
         const option=Array.from($('devices').options).find(item=>item.value===device);
         const name=option?.dataset.name||state.player_names?.[device]||'the current player';
         const shutdown=endShutdownCapability(state,device,false)?.supported===true&&$('host-end-shutdown').checked;
-        if(!confirm('End the session on '+name+'? This stops playback, clears remaining requests, and resets the gathering. '+name+
+        const otherDevice=state.observed_device&&state.observed_device!==device;
+        const audio=otherDevice?' Spotify playback on the other device will continue.':' Playback on '+name+' will stop if active.';
+        if(!confirm('End the session on '+name+'? This clears remaining requests and resets the gathering.'+audio+' '+name+
             (shutdown?' will shut down.':' will stay on.')))return;
         const status=$('host-end-status');
         delete status.dataset.error;

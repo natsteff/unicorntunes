@@ -758,11 +758,12 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures,
             observed = current
             if not already_selected:
                 self.api.call('/me/player', 'PUT', {'device_ids': [device], 'play': not start_waiting_spotify})
-                for _ in range(4):
+                for delay in (0, 0.5, 0.5, 0.5, 1, 1):
+                    if delay:
+                        time.sleep(delay)
                     observed = self.api.call('/me/player')
                     if (observed.get('device') or {}).get('id') == device:
                         break
-                    time.sleep(0.5)
             if (observed.get('device') or {}).get('id') != device:
                 raise f.Failure('Spotify accepted the transfer but the player has not become active. Handoff remains stopped; try Start again after checking player status.')
             previous_device = self.device
@@ -1581,6 +1582,7 @@ def handler(app):
                                     payload['handoff'][field] = ''
                             if session['host']:
                                 payload['device'] = app.device
+                                payload['observed_device'] = getattr(app, 'observed_device', None)
                                 payload['spotify_connected'] = (app.data / 'tokens.json').exists()
                         elif parsed.path == '/api/search':
                             app.limit(('search', sid), 15)
@@ -1604,7 +1606,8 @@ def handler(app):
                             discovered = {item.get('id') for item in devices if not item.get('is_restricted')}
                             payload = {'devices': devices + [
                                 {'id':device, 'name':updated_names.get(device, 'Saved player'),
-                                 'availability':'unknown' if discovery_error else 'offline'}
+                                 'availability':'unknown' if discovery_error else 'spotify_missing'
+                                   if app.linked_player_recently_reachable(device) else 'offline'}
                                 for device in sorted(known - discovered)
                             ], 'discovery_error': discovery_error}
                         else:

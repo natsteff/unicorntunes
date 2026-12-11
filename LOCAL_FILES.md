@@ -211,7 +211,7 @@ For a listening check, keep the amplifier and Player output steady. Compare a Sp
 
 ## Manage and sync the Parent library
 
-Assign one Parent and one or more Children in Player settings. The Local Music Manager can upload audio files to an idle Parent while another player plays. You can preview while playback is active. Reading checksums may cause playback to stutter. Stop playback before applying a sync. The preview reads relative paths and SHA-256 checksums on each player. It shows which Child files would change or be removed, how much staging space is needed, and which Parent files lack compatible loudness measurements.
+Assign one Parent and one or more Children in Player settings. The Local Music Manager can upload audio files to an idle Parent while another player plays. You can preview while playback is active. Reading checksums may cause playback to stutter. Stop playback before applying a sync. The preview reads relative paths and SHA-256 checksums on each player. It shows which Child files would change or be removed, required and available staging space on Docker and each Child, and which Parent files lack compatible loudness measurements. Use the link in the preview to run loudness analysis on the Parent. Force sync reports the current Child, files read from the Parent, transfer and verification, and index refresh. The completion report shows the results per Child.
 
 Set up the separate library helper on the Parent and each Child as the audio user. From the Docker Compose directory, generate the dedicated library key as the container user and print its public key:
 
