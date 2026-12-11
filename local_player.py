@@ -2011,14 +2011,19 @@ class LocalPlayback:
             self.set_meta('local_last_progress', status.get('progress_ms',0))
             self.observe_play({'item':song,'device':{'id':self.device},'is_playing':True,'progress_ms':status.get('progress_ms',0)})
             return
-        if status['state'] == 'pause': return
+        if status['state'] == 'pause':
+            return
+        if status['state'] != 'stop' or row['state'] != 'playing':
+            raise f.Failure('Local playback state could not be confirmed. Check MPD before restarting.')
         duration = song.get('duration_ms') or 0
         previous = self.meta('local_last_progress', 0)
-        # Only an observed near-end can advance automatically. An external stop is held.
-        if row['state'] != 'playing' or not duration or previous < max(0, duration-10000):
-            raise f.Failure('Local playback stopped before an observed end. Check MPD, then restart or reconcile.')
-        self.db.execute("UPDATE songs SET state='past',detail='Local near-end followed by stop; full completion unverified' WHERE id=?", (row['id'],))
-        self.db.execute("UPDATE plays SET outcome='unknown' WHERE outcome='observing'")
+        near_end = duration and previous >= max(0, duration-10000)
+        detail = ('Local near-end followed by stop; full completion unverified' if near_end else
+                  'Local player stopped before its reported end; completion unverified')
+        self.db.execute("UPDATE songs SET state='past',detail=? WHERE id=?", (detail, row['id']))
+        self.db.execute("UPDATE plays SET outcome='unknown' WHERE outcome='observing' AND song=?", (row['id'],))
+        if not near_end:
+            self.diagnostics.emit('playback.local_end_unverified', progress_ms=previous, duration_ms=duration)
         self.db.commit()
         self.local_active = None
         self.set_meta('local_active', None)

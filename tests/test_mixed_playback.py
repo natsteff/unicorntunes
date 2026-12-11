@@ -365,13 +365,43 @@ class MixedPlaybackTests(unittest.TestCase):
         self.app.poll(force=True)
         self.assertNotIn(('mpd','pause'),self.events);self.assertFalse(self.app.enabled)
 
-    def test_manual_early_stop_does_not_advance(self):
-        self.start();self.app.poll(force=True);self.request(SPOTIFY)
+    def test_unverified_local_end_advances_once_without_counting_completion(self):
+        self.start()
+        metadata = dict(json.loads(self.row()['metadata']), duration_ms=208372)
+        self.app.db.execute('UPDATE songs SET metadata=? WHERE id=?', (json.dumps(metadata), self.row()['id']))
+        self.mpd.state.update(duration_ms=208372, progress_ms=190592)
+        self.app.poll(force=True)
+        self.request(SPOTIFY)
+        self.mpd.state.update(state='stop', uri=None, song_id=None)
+        self.app.poll(force=True)
+        self.assertTrue(self.app.enabled)
+        self.assertIsNone(self.app.local_active)
+        self.assertEqual(self.row()['state'], 'past')
+        self.assertIn('stopped before its reported end', self.row()['detail'])
+        self.assertEqual(self.app.db.execute("SELECT outcome FROM plays").fetchone()[0], 'unknown')
+        self.assertEqual(self.row(SPOTIFY)['state'], 'accepted')
+        self.app.poll(force=True)
+        self.assertEqual(self.row(SPOTIFY)['state'], 'playing')
+
+    def test_unverified_local_end_after_host_pause_does_not_advance(self):
+        self.start()
+        self.app.poll(force=True)
+        self.request(SPOTIFY)
+        self.app.action(self.sid, '/api/host/pause', {})
         self.mpd.state.update(state='stop', uri=None, song_id=None)
         self.app.poll(force=True)
         self.assertFalse(self.app.enabled)
-        self.assertIn('before an observed end', self.app.error)
-        self.assertEqual(self.row(SPOTIFY)['state'],'waiting')
+        self.assertEqual(self.row(SPOTIFY)['state'], 'waiting')
+
+    def test_reported_mpd_error_preserves_waiting_requests(self):
+        self.start()
+        self.app.poll(force=True)
+        self.request(SPOTIFY)
+        self.mpd.state.update(state='stop', uri=None, song_id=None, error='Decoder failure')
+        self.app.poll(force=True)
+        self.assertFalse(self.app.enabled)
+        self.assertIn('Decoder failure', self.app.error)
+        self.assertEqual(self.row(SPOTIFY)['state'], 'waiting')
 
     def test_pause_and_skip_control_correct_source(self):
         self.start();self.app.poll(force=True)
