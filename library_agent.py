@@ -7,9 +7,13 @@ import math
 import os
 from pathlib import Path, PurePosixPath
 import shutil
+import socket
+import subprocess
 import stat
 import sys
 import tempfile
+from urllib.request import urlopen
+import re
 
 from local_loudness import ANALYSIS_VERSION, CACHE_FOLDER, cache, fingerprint, paths, write_json
 
@@ -181,12 +185,124 @@ def apply_changes(root, state, request, stream):
     return {'added':len(incoming.keys()-expected.keys()), 'replaced':len(incoming.keys() & expected.keys()),
             'removed':len(removed), 'backup':backup.name if backup else None}
 
+HELPER_FILES = ('library_agent.py', 'local_loudness.py')
+RELEASE_TAG = re.compile(r'v[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}')
+
+
+def helper_digest(directory):
+    digest = hashlib.sha256()
+    for name in HELPER_FILES:
+        digest.update(hashlib.sha256((directory / name).read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def mpd_idle():
+    with socket.create_connection(('127.0.0.1', 6601), timeout=3) as connection, connection.makefile('rwb') as stream:
+        if not stream.readline(4096).startswith(b'OK MPD '):
+            raise ValueError('MPD status could not be verified.')
+        stream.write(b'status\n')
+        stream.flush()
+        state = None
+        for _ in range(100):
+            line = stream.readline(4096)
+            if line.startswith(b'state: '):
+                state = line.strip().split()[-1]
+            if line == b'OK\n':
+                if state not in (b'stop', b'pause'):
+                    raise ValueError('Wait for MPD to be idle before updating the library helper.')
+                return
+            if not line or line.startswith(b'ACK'):
+                break
+    raise ValueError('MPD status could not be verified.')
+
+
+def activate_release(base, sources, expected, *, idle_check=False):
+    releases = base / 'releases'
+    releases.mkdir(mode=0o700, parents=True, exist_ok=True)
+    active = base / 'current'
+    if active.exists() and not active.is_symlink():
+        raise ValueError('The library helper activation path is not a symlink.')
+    previous = os.readlink(active) if active.is_symlink() else None
+    with tempfile.TemporaryDirectory(prefix='update-', dir=releases) as staging:
+        work = Path(staging)
+        staged = work / 'release'
+        staged.mkdir()
+        for name in HELPER_FILES:
+            file = staged / name
+            file.write_bytes(sources[name])
+            file.chmod(0o600)
+        if helper_digest(staged) != expected:
+            raise ValueError('The download differs from the library helper bundled with UnicornTunes.')
+        candidate = releases / expected
+
+        def verify(directory):
+            check = subprocess.run([sys.executable, '-B', str(directory / HELPER_FILES[0]), '--check-install'],
+                                   capture_output=True, text=True, timeout=8, check=True)
+            if json.loads(check.stdout).get('digest') != expected:
+                raise ValueError('The updated library helper did not report the expected version.')
+
+        def select(target):
+            pending = work / 'link'
+            pending.symlink_to(target)
+            os.replace(pending, active)
+
+        verify(staged)
+        if not candidate.exists():
+            staged.replace(candidate)
+        elif helper_digest(candidate) != expected:
+            raise ValueError('The saved library-helper release is incomplete. Reinstall it from the setup guide.')
+        if idle_check:
+            mpd_idle()
+        select(f'releases/{expected}')
+        try:
+            verify(active)
+            if idle_check:
+                mpd_idle()
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            if previous is None:
+                active.unlink()
+            else:
+                select(previous)
+            raise ValueError('Verification failed. The previous library helper was restored.') from error
+    return {'digest':expected, 'updated':True}
+
+
+def update_release(base, request):
+    tag, expected = request.get('tag'), request.get('digest')
+    if (not isinstance(tag, str) or not RELEASE_TAG.fullmatch(tag) or
+            not isinstance(expected, str) or not re.fullmatch(r'[a-f0-9]{64}', expected)):
+        raise ValueError('A versioned UnicornTunes release is required.')
+    sources = {}
+    for name in HELPER_FILES:
+        url = f'https://raw.githubusercontent.com/natsteff/unicorntunes/{tag}/{name}'
+        with urlopen(url, timeout=10) as response:
+            source = response.read(262145)
+        if not 0 < len(source) <= 262144:
+            raise ValueError('The library-helper download has an invalid size.')
+        sources[name] = source
+    return activate_release(base, sources, expected, idle_check=True)
+
+
 def main():
     try:
         root, state = paths()
+        directory = Path(__file__).resolve().parent
+        if sys.argv[1:] == ['--check-install']:
+            print(json.dumps({'digest':helper_digest(directory)}))
+            return 0
         command = os.environ.get('SSH_ORIGINAL_COMMAND')
-        if command == 'unicorntunes-library-inventory':
-            print(json.dumps(inventory(root, state)))
+        if command == 'unicorntunes-library-status':
+            print(json.dumps({'digest':helper_digest(directory), 'managed':directory.parent.name == 'releases'}))
+        elif command == 'unicorntunes-library-update':
+            base = directory.parent.parent
+            if directory.parent.name != 'releases' or base.name != 'library' or not (base / 'current').is_symlink():
+                raise ValueError('Run the library helper setup once to enable managed updates.')
+            with (base / 'update.lock').open('a') as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                request = json.loads(sys.stdin.buffer.readline(1025))
+                print(json.dumps(update_release(base, request)))
+        elif command == 'unicorntunes-library-inventory':
+            print(json.dumps(dict(inventory(root, state), helper_digest=helper_digest(directory))))
         elif command == 'unicorntunes-library-read':
             path = safe_path(root.resolve(strict=True), json.loads(sys.stdin.buffer.readline(8192)))
             if not path.is_file():
@@ -200,7 +316,7 @@ def main():
             print(json.dumps(apply_changes(root, state, json.loads(header), sys.stdin.buffer)))
         else:
             raise ValueError('Unsupported library command.')
-    except (OSError, ValueError, KeyError, TypeError) as error:
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         print(json.dumps({'error':str(error)}))
         return 1
     return 0

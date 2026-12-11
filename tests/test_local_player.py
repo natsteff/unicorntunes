@@ -61,6 +61,41 @@ class LocalPlayerTests(unittest.TestCase):
             self.app.handle_player_boot('lounge', dict(snapshot, boot_id='e'*36))
             start.assert_called_once_with('lounge', True, local_status={'state':'stop'})
 
+    def test_automatic_library_update_targets_only_opted_in_idle_player(self):
+        for device in ('garage', 'lounge'):
+            self.app.action(self.sid, '/api/host/local-config',
+                            dict(enabled=True, host=device+'.example', user='audio', port=22, device=device))
+            self.app.remember_playback_helper(self.app.linked_player(device))
+        garage = self.app.linked_player('garage')
+        lounge = self.app.linked_player('lounge')
+        garage.library_maintenance = Mock()
+        expected = self.app.bundled_library_digest
+        lounge.library_maintenance = Mock(side_effect=[
+            {'managed':True, 'digest':'old'}, {'updated':True}, {'managed':True, 'digest':expected},
+        ])
+        self.app.action(self.sid, '/api/host/library-helper-auto', {'device':'lounge','enabled':True})
+        with patch.dict('os.environ', {'UNICORNTUNES_VERSION':'0.8.53'}), \
+                patch('local_player.threading.Thread', side_effect=lambda target, daemon:Mock(start=target)), \
+                patch.object(self.app, 'library_player_playback', return_value='playing') as playback:
+            self.app.scheduled_library_update()
+            lounge.library_maintenance.assert_not_called()
+            self.app.library_maintenance_due.clear()
+            playback.return_value = 'idle'
+            self.app.scheduled_library_update()
+            lounge.library_maintenance.assert_any_call('update', {'tag':'v0.8.53', 'digest':expected})
+        garage.library_maintenance.assert_not_called()
+        self.assertEqual(self.app.library_maintenance_state()['players']['lounge']['phase'], 'ready')
+
+    def test_released_sync_rejects_legacy_helper_before_writes(self):
+        player = Mock()
+        player.library_inventory.return_value = {'files':{}, 'free_bytes':1000}
+        with patch.dict('os.environ', {'UNICORNTUNES_VERSION':'0.8.53'}):
+            with self.assertRaisesRegex(f.Failure, 'differs from the released version'):
+                self.app.sync_library_inventory(player)
+            player.library_inventory.return_value['helper_digest'] = self.app.bundled_library_digest
+            self.assertEqual(self.app.sync_library_inventory(player)['files'], {})
+        player.apply_library_changes.assert_not_called()
+
     def test_library_roles_can_be_saved_offline_and_enforce_one_parent(self):
         roles = '/api/host/local-library-role'
         for device in ('garage','lounge'):

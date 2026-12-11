@@ -27,6 +27,36 @@ class LibraryAgentTests(unittest.TestCase):
                      'incoming':{'artist/new.mp3':identity(self.source)},
                      'removed':['old.mp3']}
 
+    def test_managed_helper_activation_rolls_back_if_postcheck_fails(self):
+        checkout = Path(agent.__file__).parent
+        sources = {name:(checkout / name).read_bytes() for name in agent.HELPER_FILES}
+        base = self.root.parent / 'library'
+        first = agent.helper_digest(checkout)
+        agent.activate_release(base, sources, first)
+        active = base / 'current'
+        self.assertEqual(active.resolve().name, first)
+
+        sources['library_agent.py'] += b'\n# replacement release\n'
+        digest = hashlib.sha256()
+        for name in agent.HELPER_FILES:
+            digest.update(hashlib.sha256(sources[name]).digest())
+        second = digest.hexdigest()
+        with self.assertRaisesRegex(ValueError, 'differs'):
+            agent.activate_release(base, sources, first)
+        with patch.object(agent, 'mpd_idle', side_effect=[None, ValueError('MPD stopped responding')]):
+            with self.assertRaisesRegex(ValueError, 'previous library helper was restored'):
+                agent.activate_release(base, sources, second, idle_check=True)
+        self.assertEqual(active.resolve().name, first)
+        with patch.object(agent, 'mpd_idle', return_value=None):
+            self.assertTrue(agent.activate_release(base, sources, second, idle_check=True)['updated'])
+        self.assertEqual(active.resolve().name, second)
+
+    def test_helper_download_rejects_non_release_tags(self):
+        with patch.object(agent, 'urlopen') as download:
+            with self.assertRaisesRegex(ValueError, 'versioned'):
+                agent.update_release(self.root, {'tag':'../other-project', 'digest':'a'*64})
+            download.assert_not_called()
+
     def test_interrupted_corrupt_or_low_space_transfer_preserves_child_files(self):
         for contents in (b'cut short', b'x'*len(self.source)):
             with self.subTest(contents=contents), self.assertRaisesRegex(ValueError, 'interrupted|checksum'):

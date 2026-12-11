@@ -1725,6 +1725,7 @@ def main():
                 if now >= maintenance_check:
                     maintenance_check = now + 300
                     app.scheduled_soloist_update()
+                    app.scheduled_library_update()
     thread = threading.Thread(target=worker, daemon=True)
     thread.start()
     print('UnicornTunes: http://127.0.0.1:%s' % args.port, flush=True)

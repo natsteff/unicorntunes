@@ -35,6 +35,10 @@ For reproducible deployments, set `FOXTUNES_IMAGE` to a published numbered tag r
 
 Docker updates do not update Soloist, the operating system or the restricted MPD agent. Follow the [agent update procedure](LOCAL_FILES.md#update-the-playback-device) for the required published agent version; review/download the versioned helper and run it as the existing audio user. The helper updates the agent without restarting MPD or Soloist; verify its reported version and test the host connection afterward. Keep the SSH key and host-key pin; do not disable host-key checking to resolve an address change. Back up device service/configuration and paired state privately before Soloist or system upgrades. Use the appropriate vendor binary, retain a working version, and schedule an audio interruption. Test reboot startup without first logging into the device. Do not overwrite a working service or pairing state merely to update the Docker image.
 
+## Managed library helper updates (v0.8.53)
+
+Parent/Child sync checks that the library helper on each participating player matches the running Docker release before copying or removing files. Existing players with the older library helper need a one-time setup from the numbered release checkout. The setup reuses the dedicated library key and keeps the separate playback helper in place. After that, Player settings can check and update the library helper or apply updates automatically when the player is idle. [Library helper setup](LOCAL_FILES.md#manage-and-sync-the-parent-library)
+
 ## Upgrade notes for v0.8.18–v0.8.24
 
 Update the Docker app for guest browsing dialogs, playlist visibility and artwork improvements, printable QR flyers, expanded House Favorites actions, and the Host Desk and Guest Page logo switch. The Guest Page QR opens the guest address. The Host Desk QR dialog lets you select either address.

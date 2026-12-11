@@ -821,6 +821,7 @@ class RoomFeatures(RequestHistory):
                 'active_gathering': self.meta('active_gathering_profile', {}) if host else {},
                 'guest_controls': self.gathering_guest_controls(),
                 'waiting_request_limit': self.waiting_request_limit(),
+                'library_helper_maintenance': self.library_maintenance_state() if host else {},
                 'local_library_roles': self.meta('local_library_roles', {}) if host else {},
                 'local_library_verified': {device:self.library_helper_verified(device)
                                            for device in self.meta('local_library_verified', {})} if host else {},

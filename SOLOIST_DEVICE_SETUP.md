@@ -93,12 +93,14 @@ Soloist’s local WebSocket interface can stay disabled for UnicornTunes. Keep t
 
 ## 3. Pair and test Spotify playback
 
+We recommend a dedicated Spotify Premium account for UnicornTunes. Use it for both the player pairing and UnicornTunes authorization. Keep the Spotify desktop app signed in to that account if you want a convenient way to check Spotify Connect and test playback during setup or troubleshooting. You can close the desktop app during normal operation.
+
 1. Open Spotify on a phone or computer on the same LAN, signed in to the account authorized in UnicornTunes.
 2. Play a catalog track, open Spotify’s device picker, and select the new player by name. Listen for audio on the board’s stereo.
 3. Open **Host Desk → Playback → Refresh players** and select the new player. Click **Start session** when ready. If another session is running, **Move session here** transfers it and keeps the shared queue.
 4. On the Guest Page, request one Spotify track and check that it plays on the selected board. Reboot the player once and confirm Soloist starts without an SSH login. Manual session start is available with Spotify Connect alone.
 
-If the player is missing, check the Spotify picker first and inspect the user service’s journal privately. A log saying **waiting for login** means pairing is still needed. If it pairs and appears in Spotify but the app still can’t see it, verify the account in **Setup & troubleshooting → Connected Spotify account** and refresh the player list. [Spotify Soloist authentication](https://developer.spotify.com/documentation/soloist/concepts/authentication)
+If a player appears in Spotify’s device picker but is missing or offline in Host Desk, verify the account in **Setup & troubleshooting → Connected Spotify account**. When it’s safe to switch audio away from the current player, try playing a track directly on the missing player from Spotify, then click **Refresh players** in Host Desk. If the player is also missing in Spotify, check the Soloist user service’s journal privately. A log saying **waiting for login** means pairing is still needed. [Spotify Soloist authentication](https://developer.spotify.com/documentation/soloist/concepts/authentication)
 
 ## 4. Add the managed connection
 

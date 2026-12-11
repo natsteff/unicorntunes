@@ -48,6 +48,8 @@ Download and extract the source archive for your deployed version from [the repo
 python3 deploy/authorize-local-player.py < "$HOME/unicorntunes-local.pub"
 ```
 
+For a Parent or Child player, you can install both helpers in this step. Use the two separate public keys as described in [Parent library setup](#manage-and-sync-the-parent-library).
+
 This installs a small agent under `$HOME/.local/lib/unicorntunes/`. Its SSH key can only invoke the agent; SSH shell, port forwarding and PTY are disabled. The agent accepts library/status/scan and bounded player commands, connecting only to local MPD. Do not open MPD's port to the LAN.
 
 ## 3. Pin the playback device's SSH host key
@@ -205,7 +207,7 @@ For a listening check, keep the amplifier and Player output steady. Compare a Sp
 
 Assign one Parent and one or more Children in Player settings. The Local Music Manager can upload audio files to an idle Parent while another player plays. Stop playback before previewing or applying a sync. The preview reads relative paths and SHA-256 checksums on each player. It shows which Child files would change or be removed, how much staging space is needed, and which Parent files lack compatible loudness measurements.
 
-Install the separate library helper on the Parent and each Child as the audio user. Copy `library_agent.py` and `local_loudness.py` from the same UnicornTunes source revision into `~/.local/lib/unicorntunes/library/`. From the Docker Compose directory, generate a separate key as the container user and print its public key:
+Set up the separate library helper on the Parent and each Child as the audio user. From the Docker Compose directory, generate the dedicated library key as the container user and print its public key:
 
 ```sh
 docker compose exec -T foxtunes sh -eu -c '
@@ -218,11 +220,15 @@ docker compose exec -T foxtunes sh -eu -c '
 '
 ```
 
-Add the printed public key to the audio user’s `~/.ssh/authorized_keys` on each player, using the absolute helper path and this forced command:
+Save the printed **public** library key as `unicorntunes-library.pub` on each player. From a checkout of the same numbered release as Docker, run this as the audio user:
 
-```text
-restrict,command="/usr/bin/python3 /home/foxtunes/.local/lib/unicorntunes/library/library_agent.py" ssh-ed25519 PUBLIC_KEY unicorntunes-library
+```sh
+python3 deploy/authorize-local-player.py --library-only < unicorntunes-library.pub
 ```
+
+For a new linked player, supply the playback public key followed by the separate library public key to `--with-library` to set up both helpers in one step. A player with a legacy library helper needs the one-time `--library-only` setup to enable managed updates.
+
+In **Player settings → Library role**, use **Check helper version** and **Update library helper** for a linked player. You can opt in to **Update library helper automatically when idle** per player. Managed updates use the numbered Docker release and require the player to reach GitHub over HTTPS. The helper verifies the downloaded files against the Docker release and keeps the previous installation if verification fails.
 
 Keep the playback key and the verified host-key pins in place. Open **Host Desk → Player settings**, select each managed player, and choose **Verify library helper** before assigning Parent or Child. Verification can run during playback after confirmation. Pause playback before retrying if the checksum reads cause stuttering or slow the player. For a newly connected Solitary player, first use **Test connection** under **Local-file player connection** to confirm the playback helper. Existing assignments remain saved while you verify them. Then select the Parent and click **Preview sync** in **Local Music Manager**.
 

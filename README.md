@@ -53,6 +53,8 @@ You need:
 - A Spotify Web API app and its Client ID. The Client ID, Soloist API key, and UnicornTunes host password serve different purposes.
 - A URL your guests can reach. Use trusted HTTPS for browser-based Spotify authorization and Apple Shortcuts. A loopback authorization option is available for HTTP installations.
 
+For pairing and troubleshooting, sign in to the Spotify desktop app with the playback account and use its device picker to test playback directly. Once setup is complete, you can close the desktop app for day-to-day use.
+
 Follow the [Docker installation guide](DEPLOY.md) to configure the address, start the published image, retrieve the host password, and connect Spotify. For an existing installation, see [Upgrade notes](upgrade-notes.md) before replacing the container or changing the playback helper.
 
 ## Start a session
@@ -69,24 +71,38 @@ Waiting requests take priority over background music. Once the last request ends
 
 | Tab | What you can do |
 | --- | --- |
-| **Playback** | Select or move the session, accept guest requests, see playback status, change the current gathering’s settings, and use **Next track**, **Stop handoff**, **Pause playback**, or **End Session**. |
+| **Playback** | Select or move the session, accept guest requests, see playback status, change live guest controls, monitor the **Active Timeline**, play announcements, and manage playback and the request queue. |
 | **Music library** | Preview Spotify playlists, enable selected playlists for guests, browse local files, or open library scan and loudness settings. |
-| **Gathering Setup** | Create, edit, and delete reusable gathering profiles. |
-| **Player settings** | Set defaults for the selected player, configure audio and local playback, set a Player Alias Name, personalize the welcome heading, set request blocklists, and save Apple Shortcuts setup links. |
+| **Gathering Setup** | Create, edit, clone, and delete gathering profiles. Set Guest Page visibility and build a Gathering Timeline. |
+| **Player settings** | Set defaults for the selected player, configure audio and local playback, upload shared announcements, set a Player Alias Name, personalize the welcome heading, set request blocklists, and save Apple Shortcuts setup links. |
 | **UnicornTunes settings** | Customize app-wide guest wording, room stats settings, and playlist visibility. |
 | **Setup & troubleshooting** | Connect Spotify, check the player, download diagnostics, generate a QR flyer, or set up an End Session shortcut. |
 
 **Stop handoff** leaves current music playing. **Pause playback** also pauses the audio. **Resume playback** resumes audio. Use **Start session** to enable automatic request handoff again. **End Session** stops handoff, clears remaining requests, and resets the gathering. It works while a session is running or stopped. On standard Spotify Connect players it stops playback and leaves the device powered on. For a linked player that supports graceful shutdown, leave **Shut down player after ending session** checked to shut it down, or uncheck it to leave the player on. See [graceful shutdown setup](SOLOIST_DEVICE_SETUP.md#enable-graceful-shutdown) and [Apple Shortcuts and NFC](SOLOIST_DEVICE_SETUP.md#end-session-from-apple-shortcuts). Supported linked players can also [start a session after power-on](SOLOIST_DEVICE_SETUP.md#start-a-session-on-power-on).
 
+**Clear queue** removes waiting requests. Uncheck **Stop currently playing track** to let the current track keep playing. Requests already handed off or awaiting verification stay available for review.
+
 **Player Alias Name** shows the name reported by Spotify Connect until you save a custom name. The alias appears in UnicornTunes, including the default guest welcome. Save a blank field to return to the reported name.
 
 ### Reuse a gathering setup
 
-Choose **Gathering Setup → New gathering profile** to save a recurring event such as Girls Night or Bourbon Night. A profile stores background music, fair queue, content and duration rules, repeat cooldown, and the guest theme and suggested searches. Leave its background blank to use the selected player’s usual choice. Profiles stay available until you delete them. Editing or deleting a profile leaves the active gathering and past Room stats intact.
+Choose **Gathering Setup → New gathering profile** to save a recurring event such as Girls Night or Bourbon Night. A profile stores background music, fair queue, content and duration rules, repeat cooldown, the guest theme and suggested searches, Guest Page visibility, and an optional Timeline. Use **Clone** to create an editable copy of a saved profile. Leave its background blank to use the selected player’s usual choice. Profiles stay available until you delete them. Editing or deleting a profile leaves the active gathering and past Room stats intact.
 
-In **Playback → Player & session**, choose a saved profile and click **Start session**. Confirm to archive waiting requests and reset Tonight stats and protected turns. Resolve any outstanding handoff first. **Use everyday settings** starts ordinary playback and keeps waiting requests. **Continue current gathering** resumes the active profile without resetting it. Changes under **Playback → Current gathering settings** apply to this event when a profile is active. Edit the saved profile separately to change what loads next time.
+In **Playback → Player & session**, choose a saved profile and click **Start session**. Confirm to archive waiting requests and reset Tonight stats and protected turns. Resolve any outstanding handoff first. **Use everyday settings** starts ordinary playback and keeps waiting requests. **Continue current gathering** resumes the active profile without resetting it. Changes under **Playback → Current gathering settings** apply to this event when a profile is active. Use **Playback → Live guest controls** to change which tools guests can see during the current gathering. Host shortcuts remain available under **During playback**.
 
 Power-on auto-start and **Start session** work without a profile selection. Use **Player settings → Request blocklists** for track names, Spotify track URIs, and artist names that should be blocked across gatherings on that player. Existing blocklists remain the default for players without their own saved lists.
+
+### Gathering Timeline
+
+In **Gathering Setup**, open a profile, turn on **Enable Timeline**, and add actions for requests, Guest Page visibility, playback, designated tracks, or announcements. Save the profile and start a new gathering from it in **Playback**. The running gathering uses the Timeline it started with. Saved edits apply the next time you start a new gathering from that profile.
+
+- **Time** sets when an action becomes eligible on the gathering’s start date in the configured timezone. Scheduled actions run in clock order. When two actions share a time, the editor order decides which runs first. Use **Preview execution order** to check it.
+- **At scheduled time** allows an action to run mid-track. **After current track** waits for the track playing at the scheduled time to end or change, or runs when playback is already paused or idle.
+- Leave **Time** blank for a manual action. In **Playback → Active Timeline**, use **Run action** when ready. The **Timing** choice applies to scheduled actions.
+
+### Announcements
+
+Use **Player settings → Announcements** to upload MP3s to the shared library. Play a clip from **Playback → Announcements** during a running session, including an everyday session. In the Timeline editor, choose **Upload announcement** or **Reuse announcement** to add a cue to a profile. Announcement playback requires a linked player with a compatible MPD helper. Google Cloud Text-to-Speech is optional for generating MP3s from text. [Playback helper setup](LOCAL_FILES.md#timeline-announcements) · [Google Cloud setup](DEPLOY.md#optional-google-cloud-announcement-audio)
 
 ## Share and listen
 
@@ -102,6 +118,7 @@ Power-on auto-start and **Start session** work without a profile selection. Use 
 - Choose a guest name, request songs, and vote on waiting requests. Your request starts with your vote. Guests can also **Like this song** during playback.
 - Open **Room stats** for recent history, top tracks, trends, and a shareable recap. Eligible tracks can be requested from the stats. Signed-in hosts can add House Favorites from stats, Now Playing, search, local browsing, and playlists.
 - When a gathering has a theme, suggested searches, or request restrictions, **Gathering Details** shows the shortcuts and active rules. Expand **See upcoming background tracks** for Spotify's preview when it is available. The request queue shows guest requests separately.
+- **Coming up** shows the name and playback time of the latest confirmed announcement for the current gathering.
 
 In fair mode, your first request per gathering gets a protected turn, every third selection goes to the oldest waiting request, and the selected next request is locked. **New gathering** resets event fairness and Tonight stats while preserving history. See [Room features](ROOM_FEATURES.md) for queue, guest identity, and play-count details.
 
@@ -114,6 +131,8 @@ By default, UnicornTunes limits the library to playlists the connected account o
 ## Optional local files
 
 Set up [MPD and the restricted playback helper](LOCAL_FILES.md) to request music stored on the playback device. Once linked and indexed, local tracks can share the same request queue with Spotify. Local-only entries inside a Spotify playlist cannot be requested through Spotify.
+
+For multiple linked players, use the **Local Music Manager** to upload batches to an idle Parent and sync its library to Child players. [Parent library setup and sync](LOCAL_FILES.md#manage-and-sync-the-parent-library)
 
 After adding or replacing music, scan library changes. Optional loudness matching measures the original files and adjusts MPD volume per track. Changing the loudness target or calibration reference reuses existing measurements.
 

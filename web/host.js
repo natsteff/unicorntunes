@@ -240,6 +240,14 @@ function initializeHostDesk() {
             <select id="host-library-role"><option value="solitary">Solitary</option><option value="parent">Parent</option><option value="child">Child</option></select>
             <p class="muted" id="host-library-role-help"></p>
             <button id="host-library-verify" class="secondary" type="button" hidden>Verify library helper</button>
+            <div id="host-library-helper-controls" hidden>
+              <div class="buttons">
+                <button id="host-library-helper-check" type="button" class="secondary">Check helper version</button>
+                <button id="host-library-helper-update" type="button" class="secondary" hidden>Update library helper</button>
+              </div>
+              <label class="host-inline-toggle"><input id="host-library-helper-auto" type="checkbox">Update library helper automatically when idle</label>
+              <p id="host-library-helper-status" role="status"></p>
+            </div>
             <button class="secondary" type="submit">Save library role</button>
             <p id="host-library-role-status" role="status"></p>
           </form>
@@ -1607,7 +1615,25 @@ function initializeHostDesk() {
     const libraryRoleSave=libraryRoleForm.querySelector('[type=submit]');
     const libraryVerify=$('host-library-verify');
     const libraryRoleStatus=$('host-library-role-status');
+    const helperCheck=$('host-library-helper-check'), helperUpdate=$('host-library-helper-update');
+    const helperAutomatic=$('host-library-helper-auto'), helperStatus=$('host-library-helper-status');
+    let helperActionDevice='', helperError='', helperBusy=false;
     let roleDevice='', roleSaving=false, roleDirty=false, uploadBusy=false;
+    async function libraryHelperAction(action, options={}){
+        const device=selectedDevice();
+        helperBusy=true;
+        helperActionDevice=device;
+        helperError='';
+        renderLibraryRole(state);
+        try{
+            await api('/api/host/library-helper-'+action,{device,...options});
+            await refresh();
+        }catch(error){helperError=error.message;}
+        finally{helperBusy=false;renderLibraryRole(state);}
+    }
+    helperCheck.onclick=()=>libraryHelperAction('check');
+    helperUpdate.onclick=()=>libraryHelperAction('update');
+    helperAutomatic.onchange=()=>libraryHelperAction('auto',{enabled:helperAutomatic.checked});
     let libraryIndexDevice='', libraryIndexGeneration=0;
     function renderLibraryRole(current){
         const device=selectedDevice();
@@ -1650,6 +1676,18 @@ function initializeHostDesk() {
             saved==='solitary'?'This player is outside the shared library.':
             'Restore the managed connection or change this player’s role to Solitary before syncing.';
         const unavailable=settingsOption()?.dataset.unavailable==='true';
+        const maintenance=current.library_helper_maintenance||{};
+        const helper=maintenance.players?.[device];
+        const helperPending=helperBusy||['checking','updating'].includes(helper?.phase);
+        $('host-library-helper-controls').hidden=!canVerify;
+        helperCheck.disabled=unavailable||helperPending;
+        helperUpdate.hidden=!helper?.can_update;
+        helperUpdate.disabled=unavailable||helperPending;
+        if(!helperBusy||helperActionDevice!==device)helperAutomatic.checked=maintenance.automatic?.[device]===true;
+        helperAutomatic.disabled=helperPending;
+        helperStatus.textContent=(helperActionDevice===device&&helperError)||
+            (helper?.phase==='checking'?'Checking the library helper…':helper?.phase==='updating'?'Checking and updating the library helper…':
+            helper?.message||(unavailable?'Player availability has not been confirmed.':'Check the helper version before syncing.'));
         const uploadBlocked=unavailable||!verified||uploadBusy;
         $('host-library-file').disabled=$('host-library-upload').querySelector('button').disabled=uploadBlocked;
         $('host-library-upload-help').textContent=unavailable?
