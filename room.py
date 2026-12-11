@@ -799,7 +799,8 @@ class RoomFeatures(RequestHistory):
                 'shutdown_progress': self.visible_shutdown_progress() if host else {},
                 'end_session_device': self.end_session_device() if host else None,
                 'ended_session': self.visible_ended_session() if host else {},
-                'shutdown_shortcut_configured': bool(host and self.meta('shutdown_shortcut', {})),
+                'shutdown_shortcut_players': sorted(self.shutdown_shortcut_credentials()) if host else [],
+                'player_spotify_levels': {device:entry['volume'] for device, entry in self.meta('player_spotify_volume', {}).items()} if host else {},
                 'restrict_playlists': self.restrict_playlists() if host else None,
                 'restricted_background_playlists': [
                     'spotify:playlist:' + playlist_id

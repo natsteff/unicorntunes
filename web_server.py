@@ -959,22 +959,33 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures,
             self.next_poll = time.monotonic() + 30
             raise f.Failure(self.reason)
 
-    def shutdown_shortcut_player(self):
-        return [self.local_config.get(key) for key in ('device', 'host', 'user', 'port')]
+    def shutdown_shortcut_player(self, device):
+        provider = self.linked_player(device)
+        if provider and provider.config.get('enabled'):
+            return [provider.config.get(key) for key in ('device', 'host', 'user', 'port')]
+        return None
+
+    def shutdown_shortcut_credentials(self):
+        saved = self.meta('shutdown_shortcut', {})
+        if isinstance(saved.get('player'), list) and 'digest' in saved:
+            return {saved['player'][0]: saved}
+        return saved
 
     def shutdown_shortcut(self, authorization, start):
-        credential = self.meta('shutdown_shortcut', {})
         scheme, _, token = authorization.partition(' ')
-        if (scheme.lower() != 'bearer' or len(token) != 43 or not token.isascii() or
-                not secrets.compare_digest(hashlib.sha256(token.encode()).hexdigest(),
-                                           credential.get('digest', ''))):
+        if scheme.lower() != 'bearer' or len(token) != 43 or not token.isascii():
             raise PermissionError('Invalid End Session shortcut credential.')
-        if not self.local_config.get('enabled') or credential['player'] != self.shutdown_shortcut_player():
-            raise f.Failure('The linked player changed. Create a new shortcut credential in Host Desk.')
-        device = self.local_config['device']
+        digest = hashlib.sha256(token.encode()).hexdigest()
+        credentials = self.shutdown_shortcut_credentials()
+        device = next((key for key, entry in credentials.items()
+                       if secrets.compare_digest(digest, entry['digest'])), None)
+        if device is None:
+            raise PermissionError('Invalid End Session shortcut credential.')
+        if credentials[device]['player'] != self.shutdown_shortcut_player(device):
+            raise f.Failure('The linked player changed. Create a new shortcut credential in Player settings.')
         progress = self.meta('shutdown_progress', {}).get(device, {})
         if start and not progress:
-            self.limit('shutdown-shortcut', 3)
+            self.limit(('shutdown-shortcut', device), 3)
             self.end_linked_session(device)
             progress = self.meta('shutdown_progress', {}).get(device, {})
         return {'phase': progress.get('phase', 'idle'),
@@ -1032,6 +1043,10 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures,
             if device in values:
                 values.pop(device)
                 updates[key] = values
+        credentials = self.shutdown_shortcut_credentials()
+        if device in credentials:
+            credentials.pop(device)
+            updates['shutdown_shortcut'] = credentials
         visibility.pop(device)
         updates['player_settings_visibility'] = visibility
         updates['player_indexes_need_scan'] = [
@@ -1129,18 +1144,21 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures,
             return {'ok': True}
         if route in ('/api/host/saved-player/hide', '/api/host/saved-player/restore', '/api/host/saved-player/delete'):
             return self.change_saved_player(body.get('device'), route.rsplit('/', 1)[-1], body.get('confirm'))
-        if route == '/api/host/shutdown-shortcut/revoke':
-            self.set_meta('shutdown_shortcut', {})
-            return {'ok': True}
-        if route == '/api/host/shutdown-shortcut/create':
-            if urlsplit(self.public_url).scheme != 'https' or not self.local_bound():
-                raise f.Failure('Configure an HTTPS public URL and select the linked Unicorn Player first.')
+        if route in ('/api/host/shutdown-shortcut/create', '/api/host/shutdown-shortcut/revoke'):
+            device = body.get('device', self.device)
+            self.require_settings_player(device)
+            credentials = self.shutdown_shortcut_credentials()
+            if route.endswith('/revoke'):
+                credentials.pop(device, None)
+                self.set_meta('shutdown_shortcut', credentials)
+                return {'ok': True}
+            player = self.shutdown_shortcut_player(device)
+            if urlsplit(self.public_url).scheme != 'https' or not player:
+                raise f.Failure('Configure an HTTPS public URL and select a linked Unicorn Player.')
             token = secrets.token_urlsafe(32)
-            self.set_meta('shutdown_shortcut', {
-                'digest': hashlib.sha256(token.encode()).hexdigest(),
-                'player': self.shutdown_shortcut_player(),
-            })
-            return {'url': self.public_url + '/api/shortcuts/end-session', 'token': token}
+            credentials[device] = {'digest':hashlib.sha256(token.encode()).hexdigest(), 'player':player}
+            self.set_meta('shutdown_shortcut', credentials)
+            return {'url':self.public_url + '/api/shortcuts/end-session', 'token':token}
         if route == '/api/host/spotify-volume':
             device, volume = body.get('device'), body.get('volume')
             if not device or type(volume) is not int or not 0 <= volume <= 100:

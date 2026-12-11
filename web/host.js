@@ -89,7 +89,7 @@ function initializeHostDesk() {
     let playerSettingsSelection='';
     const selectedDevice=()=>localSettingsDevice();
     const settingsOption=()=>Array.from($('devices').options).find(option=>option.value===selectedDevice());
-    let shortcutBusy=false;
+    let shortcutBusy=false, shortcutDevice, shortcutGeneration=0;
     const saved = {};
     for (const id of ['room-host-tools','local-player-panel','host-playlist-tools','connection','devices','accepting','save','stop','refreshdevices','pause','skip','logout']) saved[id] = $(id);
     const spotifyLink = controls.querySelector('a[href="/api/host/spotify-login"]').parentElement;
@@ -306,8 +306,17 @@ function initializeHostDesk() {
             <p class="muted">Consider excluding the shutdown credential before sharing. If you include it, anyone with the shortcut who can reach UnicornTunes can end this player’s session. Share only with trusted people, even on a LAN.</p>
             <label for="host-shortcut-guide-link">NFC tag setup guide link</label><input id="host-shortcut-guide-link" type="url" maxlength="2048">
             <a id="host-open-shortcut-guide" target="_blank" rel="noopener noreferrer" hidden>Open saved NFC setup guide</a>
-            <p class="muted">Each iPhone scans the tag and links it to the imported shortcut once. <a href="https://github.com/natsteff/unicorntunes#end-session-from-apple-shortcuts" target="_blank" rel="noopener noreferrer">See illustrated setup instructions</a>.</p>
+            <p class="muted">Each iPhone scans the tag and links it to the imported shortcut once. <a href="https://github.com/natsteff/unicorntunes/blob/main/SOLOIST_DEVICE_SETUP.md#end-session-from-apple-shortcuts" target="_blank" rel="noopener noreferrer">See illustrated setup instructions</a>.</p>
           </form><p id="host-shortcut-links-status" role="status"></p>
+          <p id="host-shortcut-player" class="muted"></p>
+          <div class="buttons"><button id="host-shortcut-create" type="button" class="secondary">Create shortcut credential</button><button id="host-shortcut-revoke" type="button" class="secondary">Revoke credential</button></div>
+          <p id="host-shortcut-status" role="status"></p>
+          <div id="host-shortcut-credentials" hidden><div class="host-settings-form">
+            <p>In Shortcuts, add Get Contents of URL with method POST. Set the Authorization header to the value below. Keep it private and assign the shortcut to the NFC tag in an iPhone automation.</p>
+            <label for="host-shortcut-url">Shortcut URL</label><input id="host-shortcut-url" type="text" readonly>
+            <label for="host-shortcut-auth">Authorization header value</label><input id="host-shortcut-auth" type="text" readonly autocomplete="off">
+          </div></div>
+
         </div>
         <div class="host-card"><h4>Default background music</h4><p id="host-default-player"></p>
         <p id="host-default-name"></p><label class="host-inline-toggle"><input id="host-background-shuffle" type="checkbox"> Shuffle background playlist</label><p id="host-background-shuffle-status" role="status"></p><button type="button" class="secondary" data-background-pick="player">Browse Spotify playlists</button><form class="host-settings-form" id="host-background-form"><label for="host-background-uri">Spotify playlist, album or artist link or URI</label><input id="host-background-uri" type="text" maxlength="200"></form><p id="host-default-status" role="status"></p></div>
@@ -342,7 +351,7 @@ function initializeHostDesk() {
             <form id="host-spotify-volume-form">
               <h5>Spotify volume</h5><p class="muted" id="host-spotify-volume-help">Changes Spotify on the selected Connect player.</p>
               <label for="host-spotify-volume">Spotify level (0–100)</label><input id="host-spotify-volume" placeholder="Unavailable" type="number" min="0" max="100" step="1" required>
-              <button type="submit" class="secondary">Apply Spotify volume</button><p id="host-spotify-volume-status" role="status"></p>
+              <button type="submit" class="secondary">Apply Spotify volume</button><p id="host-spotify-volume-status" role="status"></p><p id="host-spotify-volume-levels" class="muted"></p>
             </form>
             <div id="host-volume-slot"><h5>Local-file volume</h5><p class="muted">Local files through MPD.</p><p id="host-local-volume-binding" role="status"></p></div>
             <form id="host-output-volume-form">
@@ -398,16 +407,6 @@ function initializeHostDesk() {
         </div>
         <div class="host-card"><h4>Generate QR Code Flyer</h4><p>Download a 5 × 8.5 inch portrait PDF with the guest address and QR code.</p>
           <div class="buttons"><a href="/api/host/qr-flyer.pdf" download="unicorntunes-qr-flyer.pdf">Color PDF</a><a href="/api/host/qr-flyer.pdf?format=bw" download="unicorntunes-qr-flyer-bw.pdf">Black-and-white PDF</a></div>
-        </div>
-        <div class="host-card"><h4>End Session shortcut</h4>
-          <p>Authorize Apple Shortcuts to archive the queue and shut down this linked Unicorn Player. Each new credential replaces the previous one.</p>
-          <div class="buttons"><button id="host-shortcut-create" type="button" class="secondary">Create shortcut credential</button><button id="host-shortcut-revoke" type="button" class="secondary">Revoke credential</button></div>
-          <p id="host-shortcut-status" role="status"></p>
-          <div id="host-shortcut-credentials" hidden><div class="host-settings-form">
-            <p>In Shortcuts, add Get Contents of URL with method POST. Set the Authorization header to the value below. Keep it private and leave the NFC tag blank.</p>
-            <label for="host-shortcut-url">Shortcut URL</label><input id="host-shortcut-url" type="text" readonly>
-            <label for="host-shortcut-auth">Authorization header value</label><input id="host-shortcut-auth" type="text" readonly autocomplete="off">
-          </div></div>
         </div>
         <div class="host-card"><h4 id="host-soloist-heading" tabindex="-1">Soloist updates</h4>
           <p>Check for an official ARM64 build and download it to the linked player. The optional weekly timer on the player checks and stages a newer build when the installed build is within 30 days of expiry. Without the timer, use the buttons below.</p>
@@ -507,9 +506,6 @@ function initializeHostDesk() {
         $('host-signed-in').hidden=!current.host;
         if(!current.host)clearShortcutCredential();
         if(!current.host){$('host-install').hidden=true;renderVolumeControls({});select('playback');accountLoaded=false;clearTimeout(accountTimer);showAccount({status:'unavailable'});return;}
-        $('host-shortcut-revoke').disabled=shortcutBusy||!current.shutdown_shortcut_configured;
-        $('host-shortcut-create').disabled=shortcutBusy||!current.device||!current.local_player?.enabled||
-            current.local_player.device!==current.device||location.protocol!=='https:';
         if(!accountLoaded)checkAccount();
         if(typeof offerHomeScreenInstall==='function')offerHomeScreenInstall(true);
         renderPlayerPicker(current);
@@ -2076,6 +2072,18 @@ function initializeHostDesk() {
         apply:value=>api('/api/host/player-shortcut-links',value)
     });
     function renderShortcutLinks(current, device){
+        if(shortcutDevice!==device){
+            shortcutDevice=device;
+            shortcutGeneration++;
+            clearShortcutCredential();
+        }
+        const configured=current.shutdown_shortcut_players?.includes(device);
+        const linked=!!localSettingsFor(device,current)?.enabled;
+        $('host-shortcut-player').textContent=linked?
+            (configured?'Shortcut credential configured for this player.':'No shortcut credential configured for this player.'):
+            'Link this player to enable End Session shortcuts.';
+        $('host-shortcut-create').disabled=shortcutBusy||!linked||location.protocol!=='https:';
+        $('host-shortcut-revoke').disabled=shortcutBusy||!configured;
         const saved=Object.hasOwn(current.player_shortcut_links||{},device)?current.player_shortcut_links[device]:{};
         const draft=shortcutLinksAutosave.draft()||saved;
         for(const [key,input,link] of [['shortcut',shortcutImport,$('host-open-shortcut-import')],
@@ -2168,14 +2176,15 @@ function initializeHostDesk() {
     }
     for(const action of ['create','revoke']){
         $('host-shortcut-'+action).onclick=async()=>{
-            if(action==='create'&&state.shutdown_shortcut_configured&&
+            const device=selectedDevice(), generation=shortcutGeneration;
+            if(action==='create'&&state.shutdown_shortcut_players?.includes(device)&&
                 !confirm('Replace the credential and disconnect any shortcuts using it?'))return;
             shortcutBusy=true;
             $('host-shortcut-create').disabled=$('host-shortcut-revoke').disabled=true;
             clearShortcutCredential();
             try{
-                const result=await api('/api/host/shutdown-shortcut/'+action,{});
-                if(!state.host)return;
+                const result=await api('/api/host/shutdown-shortcut/'+action,{device});
+                if(!state.host||generation!==shortcutGeneration)return;
                 if(action==='create'){
                     $('host-shortcut-url').value=result.url;
                     $('host-shortcut-auth').value='Bearer '+result.token;
@@ -2183,7 +2192,7 @@ function initializeHostDesk() {
                 }
                 $('host-shortcut-status').textContent=action==='create'?
                     'Copy the credential now. It is shown only once.':'Shortcut credential revoked.';
-            }catch(error){$('host-shortcut-status').textContent=error.message;}
+            }catch(error){if(generation===shortcutGeneration)$('host-shortcut-status').textContent=error.message;}
             finally{shortcutBusy=false;await refresh();}
         };
     }
@@ -2437,6 +2446,11 @@ function initializeHostDesk() {
             if(changed||(!spotifyLevel.dataset.dirty&&document.activeElement!==spotifyLevel))spotifyLevel.value=option?.dataset.volume||'';
             spotifyStatus.textContent=option?.dataset.volumeSupported==='true'?'':'Spotify has not reported volume control for this player.';
         }
+        const savedLevel=current.player_spotify_levels?.[device];
+        const liveLevel=option?.dataset.volume;
+        $('host-spotify-volume-levels').textContent=(localSettingsFor(device,current)?.enabled?
+            'Saved Spotify level: '+(savedLevel===undefined?'None':savedLevel+'%')+' · ':'')+
+            'Current Spotify level: '+(liveLevel==null||liveLevel===''?'Unavailable':liveLevel+'%');
         spotifyLevel.disabled=option?.dataset.volumeSupported!=='true';
         spotifySave.disabled=spotifyLevel.disabled||spotifyBusy;
         pulseLevel.disabled=!outputSink;
@@ -2501,7 +2515,7 @@ function initializeHostDesk() {
             await api('/api/host/spotify-volume',{device,volume:requested});
             if(generation!==volumeSelectionGeneration)return;
             if(spotifyLevel.valueAsNumber===requested)delete spotifyLevel.dataset.dirty;
-            await loadDevices();
+            await Promise.all([loadDevices(),refresh()]);
             if(generation!==volumeSelectionGeneration)return;
             const reported=settingsOption()?.dataset.volume;
             spotifyStatus.textContent=reported===undefined||reported===''?

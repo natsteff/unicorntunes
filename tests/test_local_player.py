@@ -410,10 +410,17 @@ class LocalPlayerTests(unittest.TestCase):
         with patch('local_player.time.time', return_value=1200):
             snapshot = {'boot_id':'b'*36, 'uptime':20}
             self.app.handle_player_boot('garage', snapshot)
+            self.assertEqual(self.app.meta('player_spotify_volume_boot', {}), {})
+            self.app.api.api.call.assert_called_with('/me/player/volume', 'PUT', None,
+                                                   {'device_id':'garage','volume_percent':75})
             self.app.handle_player_boot('garage', snapshot)
-        self.assertEqual(self.app.api.api.call.call_count, 2)
-        self.app.api.api.call.assert_called_with('/me/player/volume', 'PUT', None,
-                                               {'device_id':'garage','volume_percent':75})
+            self.assertEqual(self.app.api.api.call.call_count, 4)
+            self.app.api.api.call.return_value['devices'][0]['volume_percent'] = 75
+            self.app.handle_player_boot('garage', snapshot)
+            self.app.api.api.call.return_value['devices'][0]['volume_percent'] = 40
+            self.app.handle_player_boot('garage', snapshot)
+        self.assertEqual(self.app.meta('player_spotify_volume_boot'), {'garage':'b'*36})
+        self.assertEqual(self.app.api.api.call.call_count, 5)
         self.assertTrue(self.app.enabled)
         self.assertEqual(self.app.device, 'lounge')
 

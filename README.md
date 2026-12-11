@@ -74,9 +74,9 @@ Waiting requests take priority over background music. Once the last request ends
 | **Playback** | Select or move the session, accept guest requests, see playback status, change live guest controls, monitor the **Active Timeline**, play announcements, and manage playback and the request queue. |
 | **Music library** | Preview Spotify playlists, enable selected playlists for guests, browse local files, or open library scan and loudness settings. |
 | **Gathering Setup** | Create, edit, clone, and delete gathering profiles. Set Guest Page visibility and build a Gathering Timeline. |
-| **Player settings** | Set defaults for the selected player, configure audio and local playback, upload shared announcements, set a Player Alias Name, personalize the welcome heading, set request blocklists, and save Apple Shortcuts setup links. |
+| **Player settings** | Set defaults for the selected player, configure audio and local playback, upload shared announcements, set a Player Alias Name, personalize the welcome heading, set request blocklists, and set up that player’s End Session shortcut and NFC tag. |
 | **UnicornTunes settings** | Customize app-wide guest wording, room stats settings, and playlist visibility. |
-| **Setup & troubleshooting** | Connect Spotify, check the player, download diagnostics, generate a QR flyer, or set up an End Session shortcut. |
+| **Setup & troubleshooting** | Connect Spotify, check the player, download diagnostics, or generate a QR flyer. |
 
 **Stop handoff** leaves current music playing. **Pause playback** also pauses the audio. **Resume playback** resumes audio. Use **Start session** to enable automatic request handoff again. **End Session** stops handoff, clears remaining requests, and resets the gathering. It works while a session is running or stopped. On standard Spotify Connect players it stops playback and leaves the device powered on. For a linked player that supports graceful shutdown, leave **Shut down player after ending session** checked to shut it down, or uncheck it to leave the player on. See [graceful shutdown setup](SOLOIST_DEVICE_SETUP.md#enable-graceful-shutdown) and [Apple Shortcuts and NFC](SOLOIST_DEVICE_SETUP.md#end-session-from-apple-shortcuts). Supported linked players can also [start a session after power-on](SOLOIST_DEVICE_SETUP.md#start-a-session-on-power-on).
 

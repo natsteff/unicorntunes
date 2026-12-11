@@ -232,6 +232,17 @@ class WebTests(unittest.TestCase):
         self.assertEqual(request('POST', path='/api/shortcuts/end-session?token=x')[0], 403)
         self.assertEqual(request('POST', path='/api/host/end-session')[0], 403)
         self.assertEqual(request('GET')[1]['phase'], 'idle')
+        # Simulate a credential saved by the original single-player release.
+        self.app.set_meta('shutdown_shortcut', self.app.meta('shutdown_shortcut')['speaker'])
+        self.app.action(host, '/api/host/local-config',
+                        dict(enabled=True, host='lounge.example', user='audio', device='lounge'))
+        lounge = self.app.action(host, create, {'device':'lounge'})['token']
+        self.assertEqual(request('GET')[1]['phase'], 'idle')
+        self.assertEqual(request('GET', auth=lounge)[1]['phase'], 'idle')
+        self.assertEqual(request('POST', auth=lounge)[0], 409)
+        self.app.action(host, '/api/host/shutdown-shortcut/revoke', {'device':'lounge'})
+        self.assertEqual(request('GET', auth=lounge)[0], 403)
+        self.assertEqual(request('GET')[1]['phase'], 'idle')
         self.app.device = 'other'
         self.assertEqual(request('POST')[0], 409)
         self.app.device = 'speaker'

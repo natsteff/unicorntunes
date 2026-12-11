@@ -166,6 +166,7 @@ class LocalPlayback:
         self.soloist_status_due = 0
         self.boot_probe = None
         self.boot_probe_devices = {}
+        self.spotify_volume_restore = {}
         self.linked_reachability = {}
         self.artist_catalog_cache = {}
         self.library_preview_job = None
@@ -983,7 +984,9 @@ class LocalPlayback:
         saved = self.meta('player_spotify_volume', {}).get(device, {})
         restored = self.meta('player_spotify_volume_boot', {})
         devices = None
-        if (not self.library_writes_running(device) and type(saved.get('volume')) is int
+        pending = self.spotify_volume_restore.get(device)
+        expired = pending and pending['boot_id'] == boot_id and time.monotonic() >= pending['deadline']
+        if (not expired and not self.library_writes_running(device) and type(saved.get('volume')) is int
                 and saved.get('applied_at', 0) < time.time() - uptime
                 and restored.get(device) != boot_id):
             try:
@@ -991,11 +994,18 @@ class LocalPlayback:
                 selected = next((row for row in devices if row.get('id') == device
                                  and not row.get('is_restricted') and row.get('supports_volume') is True), None)
                 if selected:
-                    if selected.get('volume_percent') != saved['volume']:
+                    restore = self.spotify_volume_restore.get(device)
+                    if not restore or restore['boot_id'] != boot_id:
+                        restore = {'boot_id':boot_id, 'attempts':0, 'deadline':time.monotonic()+60}
+                        self.spotify_volume_restore[device] = restore
+                    if selected.get('volume_percent') == saved['volume']:
+                        restored[device] = boot_id
+                        self.set_meta('player_spotify_volume_boot', restored)
+                        self.spotify_volume_restore.pop(device, None)
+                    elif restore['attempts'] < 3 and time.monotonic() < restore['deadline']:
+                        restore['attempts'] += 1
                         self.api.call('/me/player/volume', 'PUT',
                                       params={'device_id':device, 'volume_percent':saved['volume']})
-                    restored[device] = boot_id
-                    self.set_meta('player_spotify_volume_boot', restored)
             except f.Failure:
                 # Connect can report the device before accepting a volume command.
                 # Retry on the next boot probe without blocking session startup.
