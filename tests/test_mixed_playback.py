@@ -1,4 +1,6 @@
 import json
+import shutil
+import subprocess
 from pathlib import Path
 import tempfile
 import time
@@ -83,6 +85,22 @@ class MixedPlaybackTests(unittest.TestCase):
     def finish(self):
         self.mpd.state['progress_ms']=57000;self.app.poll(force=True)
         self.mpd.state['state']='stop';self.app.poll(force=True)
+
+    @unittest.skipUnless(shutil.which('ffmpeg'), 'FFmpeg required for announcement preparation')
+    def test_quiet_mp3_is_prepared_and_reused_for_playback(self):
+        raw = subprocess.check_output([
+            'ffmpeg','-nostdin','-hide_banner','-loglevel','error','-f','lavfi',
+            '-i','sine=frequency=440:duration=2','-af','volume=-15dB','-f','mp3','pipe:1',
+        ])
+        identifier = announcement_audio.upload(self.app.data, raw)['audio_id']
+        original = announcement_audio.audio_path(self.app.data, identifier)
+        prepared = announcement_audio.prepared_audio_path(self.app.data, identifier)
+        self.assertNotEqual(prepared, original)
+        self.assertEqual(original.read_bytes(), raw)
+        self.assertTrue(announcement_audio.is_mp3(prepared.read_bytes()))
+        with patch.object(announcement_audio.subprocess, 'run') as analyze:
+            self.assertEqual(announcement_audio.prepared_audio_path(self.app.data, identifier, analyze=True), prepared)
+            analyze.assert_not_called()
 
     def test_announcements_stage_in_playback_order_and_resume_spotify(self):
         audio_id = announcement_audio.upload(Path(self.temp.name), b'ID3fixture')['audio_id']

@@ -96,6 +96,45 @@ class LocalPlayerTests(unittest.TestCase):
             self.assertEqual(self.app.sync_library_inventory(player)['files'], {})
         player.apply_library_changes.assert_not_called()
 
+    def test_helper_opt_in_verifies_existing_connection_on_demand(self):
+        self.app.action(self.sid, '/api/host/local-config',
+                        dict(enabled=True, host='lounge.example', user='audio', port=22, device='lounge'))
+        lounge = self.app.linked_player('lounge')
+        lounge.call = Mock(side_effect=[f.Failure('Player unreachable'), {'agent_version':12}])
+        route = '/api/host/library-helper-auto'
+        payload = {'device':'lounge', 'enabled':True}
+        with self.assertRaisesRegex(f.Failure, 'Player unreachable'):
+            self.app.action(self.sid, route, payload)
+        self.assertFalse(self.app.meta('library_auto_update', {}))
+        self.app.action(self.sid, route, payload)
+        self.assertTrue(self.app.meta('library_auto_update')['lounge'])
+        self.assertTrue(self.app.playback_helper_verified('lounge'))
+
+    def test_playback_helper_update_targets_idle_selected_player(self):
+        for device in ('garage', 'lounge'):
+            self.app.action(self.sid, '/api/host/local-config',
+                            dict(enabled=True, host=device+'.example', user='audio', port=22, device=device))
+        garage, lounge = (self.app.linked_player(device) for device in ('garage', 'lounge'))
+        garage.call = Mock()
+        digest = self.app.bundled_playback_digest
+        lounge.call = Mock(side_effect=[
+            {'managed':True, 'agent_version':12, 'digest':'old'},
+            {'updated':True},
+            {'managed':True, 'agent_version':13, 'digest':digest},
+        ])
+        route = '/api/host/playback-helper-update'
+        with patch.dict('os.environ', {'UNICORNTUNES_VERSION':'0.8.54'}), \
+                patch('local_player.threading.Thread', side_effect=lambda target, daemon:Mock(start=target)), \
+                patch.object(self.app, 'library_player_playback', return_value='playing') as playback:
+            with self.assertRaisesRegex(f.Failure, 'confirmed idle'):
+                self.app.action(self.sid, route, {'device':'lounge'})
+            lounge.call.assert_not_called()
+            playback.return_value = 'idle'
+            self.app.action(self.sid, route, {'device':'lounge'})
+        garage.call.assert_not_called()
+        lounge.call.assert_any_call('playback_helper_update', tag='v0.8.54', digest=digest)
+        self.assertEqual(self.app.playback_maintenance_state()['players']['lounge']['installed_version'], 13)
+
     def test_library_roles_can_be_saved_offline_and_enforce_one_parent(self):
         roles = '/api/host/local-library-role'
         for device in ('garage','lounge'):
@@ -581,11 +620,17 @@ class LocalPlayerTests(unittest.TestCase):
         prefix = '/api/host/local-library-'
         with patch('local_player.threading.Thread', side_effect=lambda target, daemon:Mock(start=target)), \
                 patch.object(self.app, 'scan_local', return_value={}) as scan:
+            self.app.enabled = True
             self.app.action(self.sid, prefix+'preview', {'device':'garage'})
+            self.assertTrue(self.app.enabled)
+            child.apply_library_changes.assert_not_called()
             preview = self.app.action(self.sid, prefix+'preview-status', {'device':'garage'})
             self.assertEqual(preview['missing_measurements'], ['artist/new.mp3'])
             self.assertNotIn('connections', preview)
             confirm = {'device':'garage','preview':preview['id'],'confirm':True}
+            with self.assertRaisesRegex(f.Failure, 'Stop playback'):
+                self.app.action(self.sid, prefix+'sync', confirm)
+            self.app.enabled = False
             with self.assertRaisesRegex(f.Failure, 'Some Children'):
                 self.app.action(self.sid, prefix+'sync', confirm)
             self.app.action(self.sid, prefix+'sync', dict(confirm, allow_pending=True))
@@ -693,14 +738,14 @@ class LocalPlayerTests(unittest.TestCase):
         audio = b'ID3test'
         digest = hashlib.sha256(audio).hexdigest()
         session = 'b'*24
-        uri = '__unicorntunes_normalized/announcements/' + session + '/' + digest + '.mp3'
+        uri = '__unicorntunes_announcements/' + session + '/' + digest + '.mp3'
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             mpd = Mock()
             indexed = False
             def command(name, *args):
                 nonlocal indexed
-                if name == 'update' and args == ('__unicorntunes_normalized',):
+                if name == 'update' and args == ('__unicorntunes_announcements',):
                     indexed = True
                 if name in ('find', 'listallinfo'):
                     return [('file',uri)] if indexed and (root / uri).exists() else []

@@ -8,9 +8,13 @@ First follow [the playback-device setup guide](SOLOIST_DEVICE_SETUP.md) to insta
 
 ## Timeline announcements
 
-For announcements, update the restricted MPD helper on each linked player from the
-source for your deployed release. Run `bash deploy/update-local-agent.sh` as the
-audio user. Existing SSH keys and MPD services stay in place.
+For announcement playback, set up the current restricted MPD helper on each linked player. From the matching numbered source release, run this once as the audio user on an existing player:
+
+```sh
+python3 deploy/authorize-local-player.py --refresh-playback
+```
+
+Existing SSH keys and MPD services stay in place. In **Player settings → Playback helper**, choose **Check playback helper** to see the installed and bundled versions. Use **Update playback helper** when available and the selected player is idle. Managed updates use the existing playback connection and roll back if verification fails.
 
 In **Gathering Setup**, choose **Upload announcement** to attach an MP3 to a
 profile or **Reuse announcement** to select one from the announcement library.
@@ -23,6 +27,8 @@ Choose **At scheduled time** or **After current track**. Use **Run action** for
 an entry with no time. Each action records its result. An unavailable clip is
 skipped, and a pause following an announcement at the same time keeps Spotify
 paused until a resume action.
+
+Docker measures newly uploaded and generated MP3s and prepares a playback copy with peak headroom when it can match the level. The audio preview uses that copy when available. The originals are retained, and this runs independently of music-library scans. Temporary player copies are stored under `~/Music/UnicornTunes/__unicorntunes_announcements/` on helper 13 or newer.
 
 ## 1. Create a dedicated key on the Docker server
 
@@ -205,7 +211,7 @@ For a listening check, keep the amplifier and Player output steady. Compare a Sp
 
 ## Manage and sync the Parent library
 
-Assign one Parent and one or more Children in Player settings. The Local Music Manager can upload audio files to an idle Parent while another player plays. Stop playback before previewing or applying a sync. The preview reads relative paths and SHA-256 checksums on each player. It shows which Child files would change or be removed, how much staging space is needed, and which Parent files lack compatible loudness measurements.
+Assign one Parent and one or more Children in Player settings. The Local Music Manager can upload audio files to an idle Parent while another player plays. You can preview while playback is active. Reading checksums may cause playback to stutter. Stop playback before applying a sync. The preview reads relative paths and SHA-256 checksums on each player. It shows which Child files would change or be removed, how much staging space is needed, and which Parent files lack compatible loudness measurements.
 
 Set up the separate library helper on the Parent and each Child as the audio user. From the Docker Compose directory, generate the dedicated library key as the container user and print its public key:
 
@@ -220,7 +226,7 @@ docker compose exec -T foxtunes sh -eu -c '
 '
 ```
 
-Save the printed **public** library key as `unicorntunes-library.pub` on each player. From a checkout of the same numbered release as Docker, run this as the audio user:
+Save the printed **public** library key as `unicorntunes-library.pub` on each player. For an existing installation, use the same public key already authorized on that player. From a checkout of the same numbered release as Docker, run this as the audio user:
 
 ```sh
 python3 deploy/authorize-local-player.py --library-only < unicorntunes-library.pub
@@ -230,7 +236,11 @@ For a new linked player, supply the playback public key followed by the separate
 
 In **Player settings → Library role**, use **Check helper version** and **Update library helper** for a linked player. You can opt in to **Update library helper automatically when idle** per player. Managed updates use the numbered Docker release and require the player to reach GitHub over HTTPS. The helper verifies the downloaded files against the Docker release and keeps the previous installation if verification fails.
 
-Keep the playback key and the verified host-key pins in place. Open **Host Desk → Player settings**, select each managed player, and choose **Verify library helper** before assigning Parent or Child. Verification can run during playback after confirmation. Pause playback before retrying if the checksum reads cause stuttering or slow the player. For a newly connected Solitary player, first use **Test connection** under **Local-file player connection** to confirm the playback helper. Existing assignments remain saved while you verify them. Then select the Parent and click **Preview sync** in **Local Music Manager**.
+Keep the playback key and verified host-key pins in place. On the Docker host, confirm the app version under the logo matches the release used to install the helper. For an older app version, follow the [Docker update procedure](DEPLOY.md#persistence-updates-and-rollback).
+
+1. In **Host Desk → Player settings**, select the player. Under **Local-file player connection**, run **Test connection**. Do this if the playback connection has never been tested or if Host Desk asks you to select a verified linked player, even when the player already has a Parent or Child role.
+2. Under **Local music library**, click **Check helper version** and wait for **Library helper matches this release**. If **Verify library helper** is visible, run it before assigning Parent or Child. Verification can run during playback after confirmation. If the checksum reads cause stuttering, stop playback before retrying. Existing roles stay saved during these checks.
+3. Once both players pass, select the Parent and click **Preview sync** in **Local Music Manager** to review the proposed changes. Stop playback before choosing **Force sync**.
 
 
 Open **Manage Parent files** in the preview to remove an individual file from the Parent. Select up to 64 audio files, up to 256 MiB per file and 1 GiB per batch. If you use a reverse proxy, its request body limit must allow the intended batch size. Duplicate filenames are reported while the remaining files continue. After a batch, UnicornTunes refreshes the index. Once you have finished uploading, open **Local library scan & loudness matching** and select **Scan library changes** to start analysis. Selecting the Parent loads **Indexed music** and retrieves available filenames. Use **Refresh indexed music** to reread the saved list, and **Check drive space** to query the players separately.

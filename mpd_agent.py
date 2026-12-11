@@ -10,6 +10,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import fcntl
 import time
 from pathlib import Path, PurePosixPath
 
@@ -58,7 +59,7 @@ def library(mpd):
     for row in records:
         if len(songs)>=1000:break
         path=PurePosixPath(row['file'])
-        if path.parts and path.parts[0] in ('__unicorntunes_normalized','.unicorntunes-recovery'):continue
+        if path.parts and path.parts[0] in ('__unicorntunes_normalized','__unicorntunes_announcements','.unicorntunes-recovery'):continue
         if path.is_absolute() or '..' in path.parts or '://' in row['file']:continue
         uri='local:'+hashlib.sha256(row['file'].encode()).hexdigest()
         duration=float(row.get('duration',row.get('Time',0)))
@@ -106,6 +107,7 @@ OUTPUT_ACTIONS = ('output_volume_status', 'output_volume_set')
 ANNOUNCEMENT_ACTIONS = ('announcement_stage', 'announcement_ready', 'announcement_play',
                         'announcement_status', 'announcement_stop', 'announcement_cleanup')
 ANNOUNCEMENT_LIMIT = 2 * 1024 * 1024
+AGENT_VERSION = 13
 
 
 def announcement(mpd, request, stream):
@@ -119,7 +121,7 @@ def announcement(mpd, request, stream):
     if action != 'announcement_cleanup' and (not isinstance(identifier, str) or not re.fullmatch(r'[a-f0-9]{64}', identifier)):
         raise ValueError('Invalid announcement ID.')
     root, _ = loudness.paths()
-    relative = PurePosixPath(loudness.CACHE_FOLDER, 'announcements', session)
+    relative = PurePosixPath(loudness.ANNOUNCEMENT_CACHE, session)
     directory = root.joinpath(*relative.parts)
     if any(root.joinpath(*relative.parts[:n]).is_symlink() for n in range(1, len(relative.parts)+1)):
         raise ValueError('The announcement cache cannot be a symbolic link.')
@@ -137,11 +139,19 @@ def announcement(mpd, request, stream):
             raise ValueError('Announcement transfer did not match its checksum.')
         directory.mkdir(parents=True, mode=0o700, exist_ok=True)
         current_file = dict(mpd.command('currentsong')).get('file', '')
-        for orphan in directory.parent.iterdir():
-            if (orphan != directory and re.fullmatch(r'[a-f0-9]{24}', orphan.name) and
-                    not orphan.is_symlink() and orphan.is_dir() and time.time() - orphan.stat().st_mtime > 86400
-                    and not current_file.startswith((relative.parent / orphan.name).as_posix() + '/')):
-                shutil.rmtree(orphan)
+        legacy = PurePosixPath(loudness.CACHE_FOLDER, 'announcements')
+        for cache in (relative.parent, legacy):
+            folder = root.joinpath(*cache.parts)
+            if not folder.is_dir() or any(root.joinpath(*cache.parts[:n]).is_symlink()
+                                          for n in range(1, len(cache.parts)+1)):
+                continue
+            for orphan in folder.iterdir():
+                if (orphan != directory and re.fullmatch(r'[a-f0-9]{24}', orphan.name) and
+                        not orphan.is_symlink() and orphan.is_dir() and time.time() - orphan.stat().st_mtime > 86400
+                        and not current_file.startswith((cache / orphan.name).as_posix() + '/')):
+                    shutil.rmtree(orphan)
+                    if cache == legacy:
+                        mpd.command('update', legacy.as_posix())
         with tempfile.NamedTemporaryFile(dir=directory, delete=False) as pending:
             try:
                 pending.write(audio)
@@ -152,7 +162,7 @@ def announcement(mpd, request, stream):
                     os.unlink(pending.name)
         # MPD ignores a targeted update below a directory missing from its
         # database. A new session may introduce the entire cache tree.
-        mpd.command('update', loudness.CACHE_FOLDER)
+        mpd.command('update', loudness.ANNOUNCEMENT_CACHE)
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
             if dict(mpd.command('find', 'file', uri)).get('file') == uri:
@@ -178,22 +188,58 @@ def announcement(mpd, request, stream):
         volume = request.get('volume')
         if type(volume) is not int or not 0 <= volume <= 100:
             raise ValueError('Invalid announcement volume.')
+        previous_volume = status.get('volume', '')
+        previous_gain = dict(mpd.command('replay_gain_status')).get('replay_gain_mode')
         mpd.command('clear')
         for setting, value in [('repeat',0),('random',0),('single',1),('setvol',volume)]:
             mpd.command(setting,value)
         mpd.command('replay_gain_mode','off')
         song_id = dict(mpd.command('addid',uri))['Id']
+        loudness.write_json(directory / 'volume.json', {'song_id': song_id, 'volume': previous_volume, 'gain': previous_gain})
         mpd.command('playid',song_id)
         return {'song_id':song_id}
     owned = current.get('file') == uri and (request.get('song_id') is None or current.get('Id') == request['song_id'])
     if action == 'announcement_stop' and owned and status.get('state') in ('play','pause'):
         mpd.command('stop')
         status = dict(mpd.command('status'))
+    previous_path = directory / 'volume.json'
+    if owned and status.get('state') == 'stop':
+        previous = loudness.read_json(previous_path, {})
+        if previous.get('song_id') == current.get('Id'):
+            volume = previous.get('volume')
+            if isinstance(volume, str) and volume.isdecimal() and 0 <= int(volume) <= 100:
+                mpd.command('setvol', int(volume))
+            if previous.get('gain') in ('off', 'track', 'album', 'auto'):
+                mpd.command('replay_gain_mode', previous['gain'])
+            previous_path.unlink(missing_ok=True)
     return {'state':status.get('state'), 'owned':owned, 'error':status.get('error','')}
+
+
+def playback_helper_status():
+    from library_agent import PLAYBACK_FILES, helper_digest
+    directory = Path(__file__).resolve().parent
+    managed = directory.parent.name == 'releases' and directory.parent.parent.name == 'playback'
+    return {'managed':managed, 'agent_version':AGENT_VERSION,
+            'digest':helper_digest(directory, PLAYBACK_FILES) if managed else None}
+
+
+def update_playback_helper(request):
+    from library_agent import PLAYBACK_FILES, update_release
+    directory = Path(__file__).resolve().parent
+    base = directory.parent.parent
+    if not playback_helper_status()['managed'] or not (base / 'current').is_symlink():
+        raise ValueError('Run the one-time playback helper setup to enable managed updates.')
+    with (base / 'update.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return update_release(base, request, PLAYBACK_FILES)
 
 
 def execute(mpd,request,stream=None):
     action=request.get('action')
+    if action == 'playback_helper_status':
+        return playback_helper_status()
+    if action == 'playback_helper_update':
+        return update_playback_helper(request)
     if action in ANNOUNCEMENT_ACTIONS:
         return announcement(mpd,request,stream)
     if action == 'power_off':
@@ -253,7 +299,7 @@ def execute(mpd,request,stream=None):
         import local_loudness as loudness
         matched=loudness.playback_record(uri,status.get('songid'))
         if matched and str(matched.get('volume'))!=str(status.get('volume')):matched=None
-        return {'agent_version':12,'state':status.get('state','stop'),'uri':uri,'song_id':status.get('songid'),
+        return {'agent_version':AGENT_VERSION,'state':status.get('state','stop'),'uri':uri,'song_id':status.get('songid'),
                 'progress_ms':round(float(status.get('elapsed',0))*1000),
                 'duration_ms':round(float(status.get('duration',0))*1000),'volume':status.get('volume'),
                 'error':status.get('error',''),'normalized':bool(matched),'legacy_copy':bool(normalized),'volume_plan':matched,'updating':bool(status.get('updating_db'))}
@@ -307,11 +353,15 @@ def execute(mpd,request,stream=None):
 
 def main():
     try:
+        if sys.argv[1:] == ['--check-install']:
+            from library_agent import PLAYBACK_FILES, helper_digest
+            print(json.dumps({'digest':helper_digest(Path(__file__).resolve().parent, PLAYBACK_FILES)}))
+            return 0
         raw=sys.stdin.buffer.readline(8193)
         if len(raw)>8192:raise ValueError('Request too large')
         request=json.loads(raw)
         if not isinstance(request,dict):raise ValueError('JSON object required')
-        if request.get('action') in ('boot_status', 'power_off', 'library_space') or request.get('action') in OUTPUT_ACTIONS or request.get('action') in MAINTENANCE_ACTIONS[:-1]:
+        if request.get('action') in ('boot_status', 'power_off', 'library_space', 'playback_helper_status', 'playback_helper_update') or request.get('action') in OUTPUT_ACTIONS or request.get('action') in MAINTENANCE_ACTIONS[:-1]:
             result = execute(None,request)
         else:
             with MPD() as mpd:

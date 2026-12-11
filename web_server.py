@@ -1106,7 +1106,14 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures,
                 raise f.Failure('The uploaded announcement could not be found.')
             library = self.meta('announcement_library', {})
             library[identifier] = title.strip()
-            self.set_meta('announcement_library', library)
+            filename = announcement_audio.mp3_filename(body.get('filename'))
+            filenames = self.meta('announcement_filenames', {})
+            if filename:
+                filenames[identifier] = filename
+            with self.db:
+                self.db.executemany('INSERT OR REPLACE INTO room_meta VALUES(?,?)', [
+                    ('announcement_library', json.dumps(library)), ('announcement_filenames', json.dumps(filenames)),
+                ])
             return {'ok': True}
         if route == '/api/host/announcement-play':
             if self.timeline_spotify:
@@ -1522,7 +1529,7 @@ def handler(app):
                         if parsed.path == '/api/host/announcement-audio':
                             if not session['host']:
                                 raise PermissionError('Host access required.')
-                            path = announcement_audio.audio_path(app.data, query.get('id', [''])[0])
+                            path = announcement_audio.prepared_audio_path(app.data, query.get('id', [''])[0])
                             try:
                                 with path.open('rb') as stream:
                                     audio = stream.read(announcement_audio.MAX_AUDIO_BYTES + 1)

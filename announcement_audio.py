@@ -3,8 +3,11 @@ import base64
 import binascii
 import hashlib
 import json
+import math
 import os
 import re
+import shutil
+import subprocess
 import tempfile
 import time
 from datetime import datetime
@@ -51,6 +54,15 @@ def audio_path(data, identifier):
     return data / 'announcement-audio' / (identifier + '.mp3')
 
 
+def mp3_filename(value):
+    if not isinstance(value, str):
+        return ''
+    name = value.replace('\\', '/').rsplit('/', 1)[-1]
+    if 4 < len(name) <= 255 and name.lower().endswith('.mp3') and all(character.isprintable() for character in name):
+        return name
+    return ''
+
+
 def is_mp3(audio):
     return bool(audio and len(audio) <= MAX_AUDIO_BYTES and (
         audio.startswith(b'ID3') or (len(audio) >= 2 and audio[0] == 255 and audio[1] & 224 == 224)
@@ -58,7 +70,10 @@ def is_mp3(audio):
 
 
 def store(data, identifier, audio):
-    path = audio_path(data, identifier)
+    store_file(audio_path(data, identifier), audio)
+
+
+def store_file(path, audio):
     path.parent.mkdir(mode=0o700, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as pending:
         try:
@@ -70,11 +85,49 @@ def store(data, identifier, audio):
                 os.unlink(pending.name)
 
 
+def prepared_audio_path(data, identifier, *, analyze=False):
+    source = audio_path(data, identifier)
+    prepared = source.with_suffix('.level-v1.mp3')
+    if prepared.is_file():
+        return prepared
+    if not analyze or not shutil.which('ffmpeg') or not source.is_file():
+        return source
+    command = ['ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'info', '-threads', '1',
+               '-filter_threads', '1', '-i', str(source), '-map', '0:a:0', '-t', '90']
+    try:
+        duration = subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration',
+                                   '-of', 'default=nw=1:nk=1', str(source)], capture_output=True,
+                                  text=True, timeout=5, check=True)
+        if not 0 < float(duration.stdout.strip()) <= 90:
+            return source
+        result = subprocess.run(command + ['-af', 'loudnorm=I=-16:TP=-2:LRA=50:print_format=json',
+                                           '-f', 'null', '-'], capture_output=True, text=True, timeout=15, check=True)
+        measurement = json.JSONDecoder().raw_decode(result.stderr[result.stderr.rfind('{'):])[0]
+        loudness, peak = (float(measurement[key]) for key in ('input_i', 'input_tp'))
+        if not math.isfinite(loudness) or not math.isfinite(peak):
+            return source
+        # Leave headroom for MP3 encoding and bound amplification of very quiet sources.
+        gain = min(18, -16 - loudness, -3 - peak)
+        if abs(gain) < .25:
+            store_file(prepared, source.read_bytes())
+            return prepared
+        rendered = subprocess.run(command + ['-af', f'volume={gain:.2f}dB', '-ar', '48000',
+                                             '-b:a', '128k', '-f', 'mp3', 'pipe:1'],
+                                  capture_output=True, timeout=15, check=True).stdout
+        if is_mp3(rendered):
+            store_file(prepared, rendered)
+            return prepared
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+        pass
+    return source
+
+
 def upload(data, audio):
     if not is_mp3(audio):
         raise Failure('Choose an MP3 announcement up to 2 MiB.')
     identifier = hashlib.sha256(audio).hexdigest()
     store(data, identifier, audio)
+    prepared_audio_path(data, identifier, analyze=True)
     return {'audio_id': identifier}
 
 
@@ -114,6 +167,7 @@ def prepare(data, voice, text):
     identifier = audio_id(voice, text)
     path = audio_path(data, identifier)
     if path.is_file():
+        prepared_audio_path(data, identifier, analyze=True)
         return {'audio_id': identifier}
     if not configured():
         raise Failure('Configure Google Cloud Text-to-Speech credentials on the Docker server first.')
@@ -122,6 +176,7 @@ def prepare(data, voice, text):
     try:
         if not path.is_file():
             store(data, identifier, google_mp3(text, language, cloud_voice))
+        prepared_audio_path(data, identifier, analyze=True)
         return {'audio_id': identifier}
     finally:
         generation_lock.release()
@@ -171,7 +226,7 @@ class AnnouncementSession:
     def stage(self, data, identifier, transferred):
         if not self.provider or not self.provider.config.get('enabled'):
             raise Failure('This player has no linked MPD helper.')
-        with audio_path(data, identifier).open('rb') as stream:
+        with prepared_audio_path(data, identifier, analyze=True).open('rb') as stream:
             audio = stream.read(MAX_AUDIO_BYTES + 1)
         if not is_mp3(audio):
             raise Failure('The saved MP3 is invalid or too large.')

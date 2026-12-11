@@ -179,3 +179,5 @@
 .timeline-mp3-options .timeline-clip-controls{margin:6px 0}
 .timeline-dragging{outline:2px solid currentColor}
 .timeline-dragging .timeline-drag-handle{cursor:grabbing}
+
+.timeline-clip-filename{overflow-wrap:anywhere}

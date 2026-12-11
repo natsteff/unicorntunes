@@ -13,6 +13,7 @@ import time
 
 # Reserved only to hide legacy generated files. This module never creates audio files.
 CACHE_FOLDER='__unicorntunes_normalized'
+ANNOUNCEMENT_CACHE='__unicorntunes_announcements'
 METHOD='cached-volume-v1'
 ANALYSIS_VERSION=1
 PEAK=-1.0
@@ -45,7 +46,7 @@ def validate_target(value):
 
 def source_path(root, relative):
     path=PurePosixPath(relative)
-    if path.is_absolute() or '..' in path.parts or not path.parts or path.parts[0]==CACHE_FOLDER:raise ValueError('Invalid source file.')
+    if path.is_absolute() or '..' in path.parts or not path.parts or path.parts[0] in (CACHE_FOLDER, ANNOUNCEMENT_CACHE):raise ValueError('Invalid source file.')
     result=(root/relative).resolve()
     if not result.is_relative_to(root.resolve()) or not result.is_file():raise ValueError('Source is missing or outside the music directory.')
     return result

@@ -1,6 +1,10 @@
 import hashlib
 import io
 from pathlib import Path
+import json
+import runpy
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -27,6 +31,26 @@ class LibraryAgentTests(unittest.TestCase):
                      'incoming':{'artist/new.mp3':identity(self.source)},
                      'removed':['old.mp3']}
 
+    def test_playback_bootstrap_preserves_authorization_and_runs_managed_helper(self):
+        home = self.root.parent / 'audio-user'
+        base = home / '.local/lib/unicorntunes'
+        base.mkdir(parents=True)
+        (base / 'mpd-agent.py').write_text('# legacy playback helper')
+        authorized = home / '.ssh/authorized_keys'
+        authorized.parent.mkdir()
+        authorized.write_text('existing restricted authorization\n')
+        checkout = Path(agent.__file__).parent
+        setup = runpy.run_path(str(checkout / 'deploy/authorize-local-player.py'))
+        with patch.object(Path, 'home', return_value=home), \
+                patch.object(sys, 'argv', ['authorize-local-player.py', '--refresh-playback']):
+            setup['main']()
+        self.assertEqual(authorized.read_text(), 'existing restricted authorization\n')
+        output = subprocess.check_output([sys.executable, '-B', str(base / 'mpd-agent.py')],
+                                         input=b'{"action":"playback_helper_status"}\n')
+        response = json.loads(output)
+        self.assertTrue(response['managed'])
+        self.assertEqual(response['digest'], agent.helper_digest(checkout, agent.PLAYBACK_FILES))
+
     def test_managed_helper_activation_rolls_back_if_postcheck_fails(self):
         checkout = Path(agent.__file__).parent
         sources = {name:(checkout / name).read_bytes() for name in agent.HELPER_FILES}
@@ -44,7 +68,7 @@ class LibraryAgentTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'differs'):
             agent.activate_release(base, sources, first)
         with patch.object(agent, 'mpd_idle', side_effect=[None, ValueError('MPD stopped responding')]):
-            with self.assertRaisesRegex(ValueError, 'previous library helper was restored'):
+            with self.assertRaisesRegex(ValueError, 'previous helper was restored'):
                 agent.activate_release(base, sources, second, idle_check=True)
         self.assertEqual(active.resolve().name, first)
         with patch.object(agent, 'mpd_idle', return_value=None):

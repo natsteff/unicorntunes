@@ -517,11 +517,14 @@ class RoomTests(unittest.TestCase):
                 uploaded_id = json.load(response)['audio_id']
             save = '/api/host/gathering-profile'
             file_entry = dict(action='upload_announcement', time='', name='', description='',
-                              audio_id=uploaded_id, audio_title='Kickoff', save_to_library=True)
+                              audio_id=uploaded_id, audio_title='Kickoff', audio_filename='Original Kickoff.mp3', save_to_library=True)
             post(save, {'name':'Upload test', 'timeline':{'enabled':True, 'entries':[file_entry]}})
             self.assertEqual(self.app.meta('announcement_library'), {uploaded_id:'Kickoff'})
-            post(save, {'name':'Reuse test', 'timeline':{'enabled':True, 'entries':[
-                dict(file_entry, action='reuse_announcement')]}})
+            reuse = post(save, {'name':'Reuse test', 'timeline':{'enabled':True, 'entries':[
+                dict(file_entry, action='reuse_announcement', audio_filename='')]}})
+            self.assertEqual(self.app.meta('announcement_filenames'), {uploaded_id:'Original Kickoff.mp3'})
+            entry = self.app.meta('gathering_profiles')[reuse['id']]['timeline']['entries'][0]
+            self.assertEqual(entry['audio_filename'], 'Original Kickoff.mp3')
             self.assertEqual(len(self.app.announcement_voices()), 7)
             post('/api/host/announcement-voices', {'enabled':['google-us', 'samantha']})
             with self.assertRaises(HTTPError) as unsupported:

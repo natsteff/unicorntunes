@@ -14,7 +14,8 @@ import time
 import threading
 
 import foxtunes as f
-from library_agent import RELEASE_TAG, helper_digest
+from library_agent import PLAYBACK_FILES, RELEASE_TAG, helper_digest
+from mpd_agent import AGENT_VERSION
 
 LOCAL=re.compile(r'^local:[a-f0-9]{64}$')
 SESSION_NOTICE_SECONDS = 120
@@ -126,7 +127,7 @@ class RemoteMPD:
         command=self.ssh_command('local-player.key', 'unicorntunes-mpd', reuse=True)
         try:
             payload=(json.dumps(dict(action=action,**args))+'\n').encode()
-            result=subprocess.run(command,input=payload+(audio or b''),capture_output=True,timeout=125 if action.startswith('soloist_update_') else 45 if action in ('picture','soloist_restart','soloist_status','output_volume_status','output_volume_set') else 12)
+            result=subprocess.run(command,input=payload+(audio or b''),capture_output=True,timeout=90 if action=='playback_helper_update' else 125 if action.startswith('soloist_update_') else 45 if action in ('picture','soloist_restart','soloist_status','output_volume_status','output_volume_set') else 12)
             if len(result.stdout)>24_000_000:raise f.Failure('Local library response is too large.')
             if not result.stdout.strip():raise f.Failure('Local-player SSH connection failed. Check its address, dedicated key and pinned host key.')
             payload=json.loads(result.stdout)
@@ -169,7 +170,10 @@ class LocalPlayback:
         self.library_verification_jobs = {}
         self.library_maintenance_jobs = {}
         self.library_maintenance_due = {}
-        self.bundled_library_digest = helper_digest(Path(__file__).resolve().parent)
+        self.playback_maintenance_jobs = {}
+        directory = Path(__file__).resolve().parent
+        self.bundled_library_digest = helper_digest(directory)
+        self.bundled_playback_digest = helper_digest(directory, PLAYBACK_FILES)
         self.library_filename_jobs = {}
 
     def linked_player(self, device):
@@ -294,49 +298,73 @@ class LocalPlayback:
         threading.Thread(target=verify, daemon=True).start()
         return dict(job)
 
-    def library_maintenance_state(self):
-        settings = self.meta('library_auto_update', {})
-        result = {}
-        for device, job in self.library_maintenance_jobs.items():
-            if job['provider'] is self.linked_player(device) and job['signature'] == self.library_connection_signature(job['provider']):
-                result[device] = {key:value for key,value in job.items() if key not in ('provider', 'signature')}
-        return {'players':result, 'automatic':settings}
+    def helper_maintenance_state(self, jobs):
+        return {
+            device: {key:value for key,value in job.items() if key not in ('provider', 'signature')}
+            for device, job in jobs.items()
+            if job['provider'] is self.linked_player(device)
+            and job['signature'] == self.library_connection_signature(job['provider'])
+        }
 
-    def maintain_library_helper(self, device, action):
+    def library_maintenance_state(self):
+        return {'players':self.helper_maintenance_state(self.library_maintenance_jobs),
+                'automatic':self.meta('library_auto_update', {})}
+
+    def playback_maintenance_state(self):
+        return {'players':self.helper_maintenance_state(self.playback_maintenance_jobs),
+                'bundled_version':AGENT_VERSION}
+
+    def maintain_helper(self, device, action, *, playback=False):
         provider = self.linked_player(device)
-        if not provider or not provider.config.get('enabled') or not self.playback_helper_verified(device):
+        if not provider or not provider.config.get('enabled'):
+            raise f.Failure('Save and enable the linked playback connection first.')
+        if not playback and not self.playback_helper_verified(device):
             raise f.Failure('Save and test the linked playback connection first.')
         if self.library_operation_running():
-            raise f.Failure('Wait for the current library operation to finish.')
+            raise f.Failure('Wait for the current helper or library operation to finish.')
         if action != 'status' and self.library_player_playback(device, provider) != 'idle':
-            raise f.Failure('The linked player must be confirmed idle before updating the library helper.')
+            raise f.Failure('The linked player must be confirmed idle before updating its helper.')
         tag = 'v' + os.environ.get('UNICORNTUNES_VERSION', '')
         if action != 'status' and not RELEASE_TAG.fullmatch(tag):
-            raise f.Failure('Library helper updates require a numbered Docker release.')
-        expected = self.bundled_library_digest
+            raise f.Failure('Helper updates require a numbered Docker release.')
+        expected = self.bundled_playback_digest if playback else self.bundled_library_digest
+        label = 'Playback helper' if playback else 'Library helper'
+        jobs = self.playback_maintenance_jobs if playback else self.library_maintenance_jobs
         job = {'provider':provider, 'signature':self.library_connection_signature(provider),
                'phase':'checking' if action == 'status' else 'updating'}
-        self.library_maintenance_jobs[device] = job
+        jobs[device] = job
+
+        def call(operation, **fields):
+            if not playback:
+                return provider.library_maintenance(operation, fields) if fields else provider.library_maintenance(operation)
+            try:
+                return provider.call('playback_helper_' + operation, **fields)
+            except f.Failure as error:
+                if operation != 'status' or 'Unknown action' not in str(error):
+                    raise
+                return {'legacy':True, **provider.call('status')}
 
         def maintain():
             try:
-                status = provider.library_maintenance('status')
+                status = call('status')
+                job['installed_version'] = status.get('agent_version')
                 if status.get('legacy') or not status.get('managed'):
-                    job.update(phase='outdated', message='Run the one-time library helper setup to enable managed updates.')
+                    job.update(phase='outdated', message=f'Run the one-time {label.lower()} setup to enable managed updates.')
                     return
                 if action != 'status' and status.get('digest') != expected:
                     with self.lock:
                         if self.linked_player(device) is not provider or job['signature'] != self.library_connection_signature(provider):
                             raise f.Failure('The linked player changed. Check the helper again.')
                         if self.library_player_playback(device, provider) != 'idle':
-                            raise f.Failure('Playback started. The library update was deferred.')
-                    provider.library_maintenance('update', {'tag':tag, 'digest':expected})
-                    status = provider.library_maintenance('status')
+                            raise f.Failure('Playback started. The helper update was deferred.')
+                    call('update', tag=tag, digest=expected)
+                    status = call('status')
+                    job['installed_version'] = status.get('agent_version')
                     if status.get('digest') != expected:
-                        raise f.Failure('The player did not confirm the new library helper.')
+                        raise f.Failure('The player did not confirm the new helper.')
                 ready = status.get('digest') == expected
                 job.update(phase='ready' if ready else 'outdated',
-                           message='Library helper matches this release.' if ready else 'A library helper update is available.',
+                           message=f'{label} matches this release.' if ready else f'A {label.lower()} update is available.',
                            can_update=not ready and bool(RELEASE_TAG.fullmatch(tag)))
             except f.Failure as error:
                 job.update(phase='unavailable', message=str(error))
@@ -353,7 +381,7 @@ class LocalPlayback:
                 continue
             self.library_maintenance_due[device] = now + 3600
             try:
-                self.maintain_library_helper(device, 'update')
+                self.maintain_helper(device, 'update')
             except f.Failure:
                 self.library_maintenance_due[device] = now + 300
             else:
@@ -386,11 +414,11 @@ class LocalPlayback:
     def library_writes_running(self, device=None):
         job = self.library_preview_job or {}
         return (any(entry.get('phase') == 'updating' and (not device or key == device)
-                    for key, entry in self.library_maintenance_jobs.items()) or
+                    for jobs in (self.library_maintenance_jobs, self.playback_maintenance_jobs) for key, entry in jobs.items()) or
                 (job.get('phase') == 'syncing' and (not device or not job.get('upload') or job['device'] == device)))
 
     def library_operation_running(self):
-        return (any(job.get('phase') in ('checking', 'updating') for job in self.library_maintenance_jobs.values()) or
+        return (any(job.get('phase') in ('checking', 'updating') for jobs in (self.library_maintenance_jobs, self.playback_maintenance_jobs) for job in jobs.values()) or
                 (self.library_preview_job or {}).get('phase') in ('running', 'syncing') or
                 any(job['phase'] == 'running' for jobs in (self.library_verification_jobs, self.library_filename_jobs)
                     for job in jobs.values()))
@@ -673,8 +701,6 @@ class LocalPlayback:
             raise f.Failure('Select the Parent with an enabled managed connection.')
         if not self.library_helper_verified(device):
             raise f.Failure('Verify the Parent’s library helper before previewing a sync.')
-        if not self.library_idle():
-            raise f.Failure('Stop playback before previewing a library sync.')
         if self.library_operation_running():
             raise f.Failure('Wait for the current library operation before previewing sync.')
         children = [(key, self.player_display_name(key), self.linked_player(key), self.library_helper_verified(key))
@@ -695,9 +721,7 @@ class LocalPlayback:
                 signatures = {}
                 for key, name, provider, verified in children:
                     result = {'device':key, 'name':name}
-                    if self.enabled or self.startup_pending or (self.now or {}).get('playing'):
-                        result['error'] = 'Playback started. Stop playback before previewing this player.'
-                    elif not provider or not provider.config.get('enabled'):
+                    if not provider or not provider.config.get('enabled'):
                         result['error'] = 'The managed connection is disabled or missing.'
                     elif not verified:
                         result['error'] = 'Verify this Child’s library helper in Player settings.'
@@ -1361,20 +1385,33 @@ class LocalPlayback:
             self.set_meta('soloist_update_schedule_message', str(error))
 
     def local_action(self,sid,route,body):
+        if route in ('/api/host/playback-helper-check', '/api/host/playback-helper-update'):
+            device = body.get('device')
+            if not isinstance(device, str) or not device:
+                raise f.Failure('Choose a player first.')
+            return self.maintain_helper(device, 'status' if route.endswith('-check') else 'update', playback=True)
         if route in ('/api/host/library-helper-check', '/api/host/library-helper-update', '/api/host/library-helper-auto'):
             device = body.get('device')
             if not isinstance(device, str) or not device:
                 raise f.Failure('Choose a player first.')
             if route.endswith('-auto'):
                 enabled = body.get('enabled')
-                if type(enabled) is not bool or not self.playback_helper_verified(device):
-                    raise f.Failure('Select a verified linked player and choose whether to update automatically.')
+                if type(enabled) is not bool:
+                    raise f.Failure('Choose whether to update automatically.')
+                if enabled and not self.playback_helper_verified(device):
+                    provider = self.linked_player(device)
+                    if not provider or not provider.config.get('enabled'):
+                        raise f.Failure('Save and enable the managed connection first.')
+                    status = provider.call('status')
+                    if type(status.get('agent_version')) is not int:
+                        raise f.Failure('The playback helper did not report its version.')
+                    self.remember_playback_helper(provider)
                 settings = self.meta('library_auto_update', {})
                 settings[device] = enabled
                 self.set_meta('library_auto_update', settings)
                 self.library_maintenance_due.pop(device, None)
                 return {'enabled':enabled}
-            return self.maintain_library_helper(device, 'status' if route.endswith('-check') else 'update')
+            return self.maintain_helper(device, 'status' if route.endswith('-check') else 'update')
         if route in ('/api/host/local-library-verify', '/api/host/local-library-verify-status'):
             device = body.get('device')
             if not isinstance(device, str) or not device:

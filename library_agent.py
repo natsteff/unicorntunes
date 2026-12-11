@@ -15,7 +15,7 @@ import tempfile
 from urllib.request import urlopen
 import re
 
-from local_loudness import ANALYSIS_VERSION, CACHE_FOLDER, cache, fingerprint, paths, write_json
+from local_loudness import ANALYSIS_VERSION, ANNOUNCEMENT_CACHE, CACHE_FOLDER, cache, fingerprint, paths, write_json
 
 
 AUDIO_EXTENSIONS = {'.aac', '.aiff', '.alac', '.ape', '.flac', '.m4a', '.mp3',
@@ -35,7 +35,7 @@ def inventory(root, state):
 
     for directory, folders, names in os.walk(root, onerror=fail):
         directory = Path(directory)
-        folders[:] = sorted(name for name in folders if name != CACHE_FOLDER and not name.startswith('.'))
+        folders[:] = sorted(name for name in folders if name not in (CACHE_FOLDER, ANNOUNCEMENT_CACHE) and not name.startswith('.'))
         for name in folders:
             if (directory / name).is_symlink():
                 raise ValueError('The managed library contains a symbolic-link directory.')
@@ -71,7 +71,7 @@ def safe_path(root, relative):
     path = PurePosixPath(relative)
     if (not path.parts or path.is_absolute() or path.as_posix() != relative
             or path.suffix.lower() not in AUDIO_EXTENSIONS
-            or any(part.startswith('.') or part == CACHE_FOLDER for part in path.parts)):
+            or any(part.startswith('.') or part in (CACHE_FOLDER, ANNOUNCEMENT_CACHE) for part in path.parts)):
         raise ValueError('Invalid managed audio path.')
     target = root
     for part in path.parts:
@@ -186,12 +186,13 @@ def apply_changes(root, state, request, stream):
             'removed':len(removed), 'backup':backup.name if backup else None}
 
 HELPER_FILES = ('library_agent.py', 'local_loudness.py')
+PLAYBACK_FILES = ('mpd_agent.py', 'local_loudness.py', 'player_health.py', 'soloist_update.py', 'library_agent.py')
 RELEASE_TAG = re.compile(r'v[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}')
 
 
-def helper_digest(directory):
+def helper_digest(directory, files=HELPER_FILES):
     digest = hashlib.sha256()
-    for name in HELPER_FILES:
+    for name in files:
         digest.update(hashlib.sha256((directory / name).read_bytes()).digest())
     return digest.hexdigest()
 
@@ -216,30 +217,30 @@ def mpd_idle():
     raise ValueError('MPD status could not be verified.')
 
 
-def activate_release(base, sources, expected, *, idle_check=False):
+def activate_release(base, sources, expected, *, idle_check=False, files=HELPER_FILES):
     releases = base / 'releases'
     releases.mkdir(mode=0o700, parents=True, exist_ok=True)
     active = base / 'current'
     if active.exists() and not active.is_symlink():
-        raise ValueError('The library helper activation path is not a symlink.')
+        raise ValueError('The helper activation path is not a symlink.')
     previous = os.readlink(active) if active.is_symlink() else None
     with tempfile.TemporaryDirectory(prefix='update-', dir=releases) as staging:
         work = Path(staging)
         staged = work / 'release'
         staged.mkdir()
-        for name in HELPER_FILES:
+        for name in files:
             file = staged / name
             file.write_bytes(sources[name])
             file.chmod(0o600)
-        if helper_digest(staged) != expected:
+        if helper_digest(staged, files) != expected:
             raise ValueError('The download differs from the library helper bundled with UnicornTunes.')
         candidate = releases / expected
 
         def verify(directory):
-            check = subprocess.run([sys.executable, '-B', str(directory / HELPER_FILES[0]), '--check-install'],
+            check = subprocess.run([sys.executable, '-B', str(directory / files[0]), '--check-install'],
                                    capture_output=True, text=True, timeout=8, check=True)
             if json.loads(check.stdout).get('digest') != expected:
-                raise ValueError('The updated library helper did not report the expected version.')
+                raise ValueError('The updated helper did not report the expected version.')
 
         def select(target):
             pending = work / 'link'
@@ -249,8 +250,8 @@ def activate_release(base, sources, expected, *, idle_check=False):
         verify(staged)
         if not candidate.exists():
             staged.replace(candidate)
-        elif helper_digest(candidate) != expected:
-            raise ValueError('The saved library-helper release is incomplete. Reinstall it from the setup guide.')
+        elif helper_digest(candidate, files) != expected:
+            raise ValueError('The saved helper release is incomplete. Reinstall it from the setup guide.')
         if idle_check:
             mpd_idle()
         select(f'releases/{expected}')
@@ -263,24 +264,24 @@ def activate_release(base, sources, expected, *, idle_check=False):
                 active.unlink()
             else:
                 select(previous)
-            raise ValueError('Verification failed. The previous library helper was restored.') from error
+            raise ValueError('Verification failed. The previous helper was restored.') from error
     return {'digest':expected, 'updated':True}
 
 
-def update_release(base, request):
+def update_release(base, request, files=HELPER_FILES):
     tag, expected = request.get('tag'), request.get('digest')
     if (not isinstance(tag, str) or not RELEASE_TAG.fullmatch(tag) or
             not isinstance(expected, str) or not re.fullmatch(r'[a-f0-9]{64}', expected)):
         raise ValueError('A versioned UnicornTunes release is required.')
     sources = {}
-    for name in HELPER_FILES:
+    for name in files:
         url = f'https://raw.githubusercontent.com/natsteff/unicorntunes/{tag}/{name}'
         with urlopen(url, timeout=10) as response:
             source = response.read(262145)
         if not 0 < len(source) <= 262144:
-            raise ValueError('The library-helper download has an invalid size.')
+            raise ValueError('The helper download has an invalid size.')
         sources[name] = source
-    return activate_release(base, sources, expected, idle_check=True)
+    return activate_release(base, sources, expected, idle_check=True, files=files)
 
 
 def main():

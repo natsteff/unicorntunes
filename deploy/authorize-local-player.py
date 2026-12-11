@@ -4,18 +4,17 @@ import base64
 import os
 from pathlib import Path
 import re
-import shutil
 import sys
 import tempfile
 
 
-LIBRARY_LAUNCHER = """import runpy
+HELPER_LAUNCHER = """import runpy
 import sys
 from pathlib import Path
 
-release = (Path(__file__).parent / 'current').resolve(strict=True)
+release = (Path(__file__).parent / {release!r}).resolve(strict=True)
 sys.path.insert(0, str(release))
-runpy.run_path(str(release / 'library_agent.py'), run_name='__main__')
+runpy.run_path(str(release / {filename!r}), run_name='__main__')
 """
 
 
@@ -31,9 +30,21 @@ def read_key():
     return parts[:2]
 
 
+def install_helper(launcher, base, checkout, filenames):
+    from library_agent import activate_release, helper_digest
+
+    sources = {name: (checkout / name).read_bytes() for name in filenames}
+    activate_release(base, sources, helper_digest(checkout, filenames), files=filenames)
+    script = HELPER_LAUNCHER.format(release=os.path.relpath(base / 'current', launcher.parent),
+                                    filename=filenames[0])
+    with tempfile.NamedTemporaryFile(dir=launcher.parent, mode='w', delete=False) as pending:
+        pending.write(script)
+    os.replace(pending.name, launcher)
+
+
 def library_setup(base, checkout, key, authorized):
     sys.path.insert(0, str(checkout))
-    from library_agent import HELPER_FILES, activate_release, helper_digest
+    from library_agent import HELPER_FILES
 
     launcher = base / 'library_agent.py'
     existing = authorized.read_text() if authorized.exists() else ''
@@ -43,11 +54,7 @@ def library_setup(base, checkout, key, authorized):
     if matching not in ([], [entry], [legacy]):
         raise SystemExit('This library key already has different restrictions. Inspect authorized_keys before continuing.')
     base.mkdir(parents=True, exist_ok=True, mode=0o700)
-    sources = {name: (checkout / name).read_bytes() for name in HELPER_FILES}
-    activate_release(base, sources, helper_digest(checkout))
-    with tempfile.NamedTemporaryFile(dir=base, mode='w', delete=False) as pending:
-        pending.write(LIBRARY_LAUNCHER)
-    os.replace(pending.name, launcher)
+    install_helper(launcher, base, checkout, HELPER_FILES)
     if not matching:
         authorized.write_text(existing.rstrip('\n') + ('\n' if existing else '') + entry + '\n')
         authorized.chmod(0o600)
@@ -56,43 +63,41 @@ def library_setup(base, checkout, key, authorized):
 
 def main():
     mode = sys.argv[1:]
-    if mode not in ([], ['--with-library'], ['--library-only']):
-        raise SystemExit('Use --with-library for both public keys or --library-only for a library key.')
+    if mode not in ([], ['--with-library'], ['--library-only'], ['--refresh-playback']):
+        raise SystemExit('Use --with-library, --library-only, or --refresh-playback.')
+    home = Path.home()
+    agent = home / '.local/lib/unicorntunes/mpd-agent.py'
+    checkout = Path(__file__).resolve().parent.parent
+    if not (checkout / 'mpd_agent.py').is_file():
+        raise SystemExit('Run this helper from a numbered UnicornTunes release checkout.')
+    if not re.fullmatch(r'/[A-Za-z0-9_./ -]+', str(agent)):
+        raise SystemExit('Unsupported home directory characters.')
+    ssh = home / '.ssh'
+    authorized = ssh / 'authorized_keys'
+    sys.path.insert(0, str(checkout))
+    from library_agent import PLAYBACK_FILES
+    if mode == ['--refresh-playback']:
+        if not agent.is_file():
+            raise SystemExit('Install the playback helper and authorize its public key first.')
+        install_helper(agent, agent.parent / 'playback', checkout, PLAYBACK_FILES)
+        print('Managed playback helper installed. Existing SSH authorization and audio services were preserved.')
+        return
     parts = read_key()
     library_key = read_key() if mode == ['--with-library'] else parts if mode == ['--library-only'] else None
     if mode == ['--with-library'] and library_key == parts:
         raise SystemExit('Use different public keys for playback and the library.')
-    home = Path.home()
-    agent = home / '.local/lib/unicorntunes/mpd-agent.py'
-    checkout = Path(__file__).resolve().parent.parent
-    source = checkout / 'mpd_agent.py'
-    if not source.is_file():
-        raise SystemExit('Run this helper from a downloaded UnicornTunes checkout.')
-    if not re.fullmatch(r'/[A-Za-z0-9_./ -]+', str(agent)):
-        raise SystemExit('Unsupported home directory characters.')
-    ssh = home / '.ssh'
     ssh.mkdir(mode=0o700, exist_ok=True)
     ssh.chmod(0o700)
-    authorized = ssh / 'authorized_keys'
     if mode == ['--library-only']:
         library_setup(agent.parent / 'library', checkout, library_key, authorized)
         return
-    agent.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(source, agent)
-    agent.chmod(0o600)
-    loudness=source.parent/'local_loudness.py'
-    shutil.copyfile(loudness,agent.parent/'local_loudness.py')
-    (agent.parent/'local_loudness.py').chmod(0o600)
-    shutil.copyfile(source.parent/'player_health.py',agent.parent/'player_health.py')
-    (agent.parent/'player_health.py').chmod(0o600)
-    shutil.copyfile(source.parent/'soloist_update.py', agent.parent/'soloist_update.py')
-    (agent.parent/'soloist_update.py').chmod(0o600)
     existing = authorized.read_text() if authorized.exists() else ''
     # The forced command ignores any command requested by the SSH client.
     entry = f'restrict,command="/usr/bin/python3 \'{agent}\'" {parts[0]} {parts[1]} unicorntunes-local-player'
-    lines = existing.splitlines()
-    if any(parts[1] in line.split() for line in lines):
-        raise SystemExit('This public key already exists. Inspect its restrictions before replacing it.')
+    if any(parts[1] in line.split() for line in existing.splitlines()):
+        raise SystemExit('This public key already exists. Use --refresh-playback to preserve it.')
+    agent.parent.mkdir(parents=True, exist_ok=True)
+    install_helper(agent, agent.parent / 'playback', checkout, PLAYBACK_FILES)
     authorized.write_text(existing.rstrip('\n') + ('\n' if existing else '') + entry + '\n')
     authorized.chmod(0o600)
     print('Restricted local-player key installed. No playback was started.')

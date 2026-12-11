@@ -21,7 +21,7 @@ TIMELINE_ACTIONS = {'open_requests', 'close_requests', 'pause_playback', 'resume
                     'guest_visibility'}
 
 
-def timeline_settings(value, data, enabled_voices, previous_entries, library):
+def timeline_settings(value, data, enabled_voices, previous_entries, library, filenames=None):
     from local_player import LOCAL
 
     if not isinstance(value, dict) or type(value.get('enabled')) is not bool:
@@ -29,6 +29,7 @@ def timeline_settings(value, data, enabled_voices, previous_entries, library):
     entries = value.get('entries')
     if not isinstance(entries, list) or len(entries) > 50:
         raise f.Failure('A Timeline can contain up to 50 actions.')
+    filenames = filenames if filenames is not None else {}
     saved = []
     for number, entry in enumerate(entries, 1):
         if not isinstance(entry, dict):
@@ -89,9 +90,14 @@ def timeline_settings(value, data, enabled_voices, previous_entries, library):
                 raise f.Failure(f'Choose an available MP3 for Timeline action {number}.')
             if not isinstance(title, str) or not 1 <= len(title.strip()) <= 200:
                 raise f.Failure(f'Enter an announcement title for Timeline action {number}.')
+            filename = announcement_audio.mp3_filename(entry.get('audio_filename')) or filenames.get(identifier, '')
             if action == 'upload_announcement' and entry.get('save_to_library') is True:
                 library[identifier] = title.strip()
+                if filename:
+                    filenames[identifier] = filename
             settings.update(audio_id=identifier, audio_title=title.strip())
+            if filename:
+                settings['audio_filename'] = filename
         saved.append(settings)
     return dict(enabled=value['enabled'], entries=saved)
 
@@ -331,6 +337,7 @@ class RoomFeatures(RequestHistory):
         if not isinstance(identifier, str) or (identifier and identifier not in profiles):
             raise f.Failure('That gathering profile no longer exists.')
         library = self.meta('announcement_library', {})
+        filenames = self.meta('announcement_filenames', {})
         if body.get('remove') is True:
             if not identifier:
                 raise f.Failure('Choose a gathering profile to delete.')
@@ -362,7 +369,7 @@ class RoomFeatures(RequestHistory):
                 # editing an existing profile can.
                 source = profiles.get(body.get('clone_from', ''), {}) if isinstance(body.get('clone_from'), str) else {}
                 previous_entries = timeline['entries'] if identifier else source.get('timeline', {}).get('entries', [])
-                timeline = timeline_settings(body['timeline'], self.data, self.announcement_voices(), previous_entries, library)
+                timeline = timeline_settings(body['timeline'], self.data, self.announcement_voices(), previous_entries, library, filenames)
             identifier = identifier or secrets.token_hex(12)
             profiles[identifier] = {
                 'name': name, 'uri': uri, 'background_name': background_name,
@@ -374,6 +381,7 @@ class RoomFeatures(RequestHistory):
         with self.db:
             self.db.executemany('INSERT OR REPLACE INTO room_meta VALUES(?,?)', [
                 ('gathering_profiles', json.dumps(profiles)), ('announcement_library', json.dumps(library)),
+                ('announcement_filenames', json.dumps(filenames)),
             ])
         return {'id': identifier}
 
@@ -813,6 +821,7 @@ class RoomFeatures(RequestHistory):
                     'catalog': announcement_audio.catalog(), 'enabled': self.announcement_voices(),
                     'google_configured': announcement_audio.configured(),
                 } if host else {},
+                'announcement_filenames': self.meta('announcement_filenames', {}) if host else {},
                 'announcement_library': self.meta('announcement_library', {}) if host else {},
                 'latest_announcement': ({'name': announcement['name'], 'played_at': announcement['played_at']}
                                         if announcement.get('gathering') == self.meta('gathering') else None),
@@ -821,6 +830,7 @@ class RoomFeatures(RequestHistory):
                 'active_gathering': self.meta('active_gathering_profile', {}) if host else {},
                 'guest_controls': self.gathering_guest_controls(),
                 'waiting_request_limit': self.waiting_request_limit(),
+                'playback_helper_maintenance': self.playback_maintenance_state() if host else {},
                 'library_helper_maintenance': self.library_maintenance_state() if host else {},
                 'local_library_roles': self.meta('local_library_roles', {}) if host else {},
                 'local_library_verified': {device:self.library_helper_verified(device)
