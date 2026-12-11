@@ -1625,7 +1625,7 @@ function initializeHostDesk() {
         playbackHelperUpdate.disabled=busy||(current.device===device&&(current.enabled||current.now?.playing));
         $('host-playback-helper-status').textContent=(playbackHelperTarget===device&&playbackHelperError)||
             (job?.phase==='checking'?'Checking the playback helper…':job?.phase==='updating'?'Updating the playback helper…':
-            job?.message||'');
+            job?.message||(maintenance.bundle_available===false?'The Docker image is missing its playback helper bundle.':''));
     }
     async function playbackHelperAction(action){
         const device=selectedDevice();
@@ -1723,10 +1723,10 @@ function initializeHostDesk() {
         helperUpdate.hidden=!helper?.can_update;
         helperUpdate.disabled=unavailable||helperPending;
         if(!helperBusy||helperActionDevice!==device)helperAutomatic.checked=maintenance.automatic?.[device]===true;
-        helperAutomatic.disabled=helperPending;
+        helperAutomatic.disabled=helperPending||maintenance.bundle_available===false;
         helperStatus.textContent=(helperActionDevice===device&&helperError)||
             (helper?.phase==='checking'?'Checking the library helper…':helper?.phase==='updating'?'Checking and updating the library helper…':
-            helper?.message||(unavailable?'Player availability has not been confirmed.':'Check the helper version before syncing.'));
+            helper?.message||(maintenance.bundle_available===false?'The Docker image is missing its library helper bundle.':unavailable?'Player availability has not been confirmed.':'Check the helper version before syncing.'));
         const uploadBlocked=unavailable||!verified||uploadBusy;
         $('host-library-file').disabled=$('host-library-upload').querySelector('button').disabled=uploadBlocked;
         $('host-library-upload-help').textContent=unavailable?

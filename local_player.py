@@ -3,6 +3,7 @@ import base64
 import hashlib
 import io
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -172,9 +173,17 @@ class LocalPlayback:
         self.library_maintenance_due = {}
         self.playback_maintenance_jobs = {}
         directory = Path(__file__).resolve().parent
-        self.bundled_library_digest = helper_digest(directory)
-        self.bundled_playback_digest = helper_digest(directory, PLAYBACK_FILES)
+        self.bundled_library_digest = self.optional_helper_digest(directory, label="Library")
+        self.bundled_playback_digest = self.optional_helper_digest(directory, PLAYBACK_FILES, label="Playback")
         self.library_filename_jobs = {}
+
+    @staticmethod
+    def optional_helper_digest(directory, files=None, *, label):
+        try:
+            return helper_digest(directory, files) if files else helper_digest(directory)
+        except OSError as error:
+            logging.getLogger(__name__).warning('%s helper updates unavailable: %s', label, error)
+            return None
 
     def linked_player(self, device):
         if device and self.primary_local_config.get('device') == device:
@@ -308,11 +317,13 @@ class LocalPlayback:
 
     def library_maintenance_state(self):
         return {'players':self.helper_maintenance_state(self.library_maintenance_jobs),
-                'automatic':self.meta('library_auto_update', {})}
+                'automatic':self.meta('library_auto_update', {}),
+                'bundle_available':self.bundled_library_digest is not None}
 
     def playback_maintenance_state(self):
         return {'players':self.helper_maintenance_state(self.playback_maintenance_jobs),
-                'bundled_version':AGENT_VERSION}
+                'bundled_version':AGENT_VERSION if self.bundled_playback_digest else None,
+                'bundle_available':self.bundled_playback_digest is not None}
 
     def maintain_helper(self, device, action, *, playback=False):
         provider = self.linked_player(device)
@@ -329,6 +340,8 @@ class LocalPlayback:
             raise f.Failure('Helper updates require a numbered Docker release.')
         expected = self.bundled_playback_digest if playback else self.bundled_library_digest
         label = 'Playback helper' if playback else 'Library helper'
+        if action != 'status' and expected is None:
+            raise f.Failure(f'{label} updates are unavailable because the Docker image is missing its helper bundle.')
         jobs = self.playback_maintenance_jobs if playback else self.library_maintenance_jobs
         job = {'provider':provider, 'signature':self.library_connection_signature(provider),
                'phase':'checking' if action == 'status' else 'updating'}
@@ -348,6 +361,9 @@ class LocalPlayback:
             try:
                 status = call('status')
                 job['installed_version'] = status.get('agent_version')
+                if expected is None:
+                    job.update(phase='unavailable', message=f'The Docker image is missing its {label.lower()} bundle.')
+                    return
                 if status.get('legacy') or not status.get('managed'):
                     job.update(phase='outdated', message=f'Run the one-time {label.lower()} setup to enable managed updates.')
                     return
@@ -373,7 +389,7 @@ class LocalPlayback:
         return {'phase':job['phase']}
 
     def scheduled_library_update(self):
-        if self.library_operation_running():
+        if self.bundled_library_digest is None or self.library_operation_running():
             return
         now = time.monotonic()
         for device, enabled in self.meta('library_auto_update', {}).items():
@@ -390,8 +406,11 @@ class LocalPlayback:
     def sync_library_inventory(self, provider):
         inventory = provider.library_inventory()
         tag = 'v' + os.environ.get('UNICORNTUNES_VERSION', '')
-        if RELEASE_TAG.fullmatch(tag) and inventory.get('helper_digest') != self.bundled_library_digest:
-            raise f.Failure('This player’s library helper differs from the released version. Check Library role in Player settings before syncing.')
+        if RELEASE_TAG.fullmatch(tag):
+            if self.bundled_library_digest is None:
+                raise f.Failure('Library sync is unavailable because the Docker image is missing its helper bundle.')
+            if inventory.get('helper_digest') != self.bundled_library_digest:
+                raise f.Failure('This player’s library helper differs from the released version. Check Library role in Player settings before syncing.')
         return inventory
 
     @staticmethod

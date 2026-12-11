@@ -96,6 +96,21 @@ class LocalPlayerTests(unittest.TestCase):
             self.assertEqual(self.app.sync_library_inventory(player)['files'], {})
         player.apply_library_changes.assert_not_called()
 
+    def test_missing_playback_bundle_does_not_prevent_startup(self):
+        digest = self.app.bundled_library_digest
+        with self.assertLogs('local_player', level='WARNING'), \
+                patch('local_player.helper_digest', side_effect=[digest, FileNotFoundError('soloist_update.py')]):
+            with tempfile.TemporaryDirectory() as data:
+                app = web_server.App(Path(data), Mock())
+                try:
+                    sid, session = app.session('')
+                    session['host'] = True
+                    state = app.room_state(sid)
+                    self.assertTrue(state['library_helper_maintenance']['bundle_available'])
+                    self.assertFalse(state['playback_helper_maintenance']['bundle_available'])
+                finally:
+                    app.db.close()
+
     def test_helper_opt_in_verifies_existing_connection_on_demand(self):
         self.app.action(self.sid, '/api/host/local-config',
                         dict(enabled=True, host='lounge.example', user='audio', port=22, device='lounge'))

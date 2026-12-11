@@ -12,6 +12,7 @@
 !local_loudness.py
 !request_history.py
 !player_health.py
+!soloist_update.py
 
 !background_playback.py
 !diagnostics.py
