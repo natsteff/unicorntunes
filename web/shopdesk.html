@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>UnicornTunes ShopDesk</title>
+  <link rel="stylesheet" href="/shopdesk.css">
+  <script src="/shopdesk.js" defer></script>
+</head>
+<body>
+  <main>
+    <section id="player" aria-label="UnicornTunes player">
+      <div id="track-info" aria-live="polite">
+        <strong id="track">Connecting to UnicornTunes…</strong>
+        <span id="artist"></span>
+      </div>
+      <button id="playback" type="button" disabled>Play</button>
+      <button id="expand" type="button" aria-controls="panel" aria-expanded="false">Sign in</button>
+    </section>
+    <section id="panel" aria-label="Music search and host sign-in" hidden>
+      <div class="panel-heading">
+        <h1 id="panel-title">Music search</h1>
+        <button id="close" type="button">Close</button>
+      </div>
+      <form id="sign-in" hidden>
+        <label for="host-password">Host password</label>
+        <input id="host-password" type="password" required autocomplete="current-password">
+        <button type="submit">Sign in</button>
+      </form>
+      <form id="search" role="search" hidden>
+        <label for="query">Find music</label>
+        <input id="query" type="search" maxlength="100" required placeholder="Track or artist">
+        <label for="search-type">Search by</label>
+        <select id="search-type"><option value="track">Track</option><option value="artist">Artist</option></select>
+        <button type="submit">Search</button>
+      </form>
+      <p id="notice" role="status"></p>
+      <ul id="results"></ul>
+      <button id="more" type="button" hidden>More results</button>
+    </section>
+  </main>
+</body>
+</html>

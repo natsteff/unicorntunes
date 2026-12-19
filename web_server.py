@@ -306,6 +306,44 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures,
             self.db.execute("UPDATE songs SET state='accepted',detail='Request start accepted; awaiting observed playback' WHERE id=?", (row['id'],))
             self.db.commit()
 
+    def shopdesk_play_now(self, sid, device, uri, approved_limit):
+        if not device or device != self.device:
+            raise f.Failure('Select the playback player in Host Desk and try again.')
+        if self.startup_pending or self.timeline_paused() or self.timeline_boundary or self.library_writes_running(device):
+            raise f.Failure('Wait for the current playback operation before starting a track.')
+        if self.db.execute("SELECT 1 FROM songs WHERE state IN ('sending','accepted','queued','uncertain')").fetchone():
+            raise f.Failure('Resolve the pending handoff in Host Desk before starting a track.')
+        playback = self.api.call('/me/player')
+        actual = (playback.get('device') or {}).get('id')
+        if actual and actual != device:
+            raise f.Failure('Spotify is active on a different player. Select the intended player in Host Desk.')
+        devices = self.api.call('/me/player/devices').get('devices', [])
+        if not any(item.get('id') == device and not item.get('is_restricted') for item in devices):
+            raise f.Failure('The playback player is unavailable. Refresh players in Host Desk.')
+        if self.local_active:
+            if not self.local_bound():
+                raise f.Failure('Check the linked local player before changing playback.')
+            self.owned_local_status(allow_stopped_without_item=True)
+        elif self.local_bound() and self.local.call('status').get('state') != 'stop':
+            raise f.Failure('Local playback is active outside this session.')
+        row = next((item for item in self.queue(sid) if item['uri'] == uri and item['state'] == 'waiting'), None)
+        if row is None:
+            confirmation = self.submit(sid, uri, approved_limit)
+            if confirmation:
+                return confirmation
+            row = next((item for item in self.queue(sid) if item['uri'] == uri and item['state'] == 'waiting'), None)
+        self.check_rules(row)
+        try:
+            if self.local_active:
+                self.stop_local_owned()
+            self.capture_background(playback)
+            self.start_idle_request(row)
+        except f.Failure:
+            self.stop_session_handoff()
+            raise
+        self.request_playback_refresh()
+        return {'ok':True}
+
     def verify_uncertain_spotify_request(self, state):
         check = self.spotify_request_verification
         if not check:
@@ -1079,7 +1117,7 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures,
     def action(self, sid, route, body):
         observed = route in ('/api/host/start','/api/host/stop','/api/host/pause',
                             '/api/host/resume','/api/host/skip','/api/host/background','/api/host/end-session',
-                            '/api/host/reconcile','/api/host/clear-queue','/api/request','/api/vote')
+                            '/api/host/reconcile','/api/host/clear-queue','/api/host/shopdesk-play-now','/api/host/shopdesk-queue','/api/request','/api/vote')
         with self.diagnostics.operation():
             before = self.diagnostic_snapshot()
             if observed:self.diagnostics.emit('action.started', action=route, snapshot=before)
@@ -1108,15 +1146,26 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures,
             '/api/host/skip', '/api/host/clear-queue', '/api/host/end-session',
             '/api/host/player-restart', '/api/host/reconcile', '/api/host/announcement-play',
             '/api/host/timeline-run', '/api/host/timeline-test-request', '/api/host/announcement-play-saved',
-            '/api/host/spotify-volume',
+            '/api/host/spotify-volume', '/api/host/shopdesk-play-now',
         ):
             raise f.Failure('Wait for Spotify playback status to recover before changing playback.')
         if self.timeline_media_active() and route in (
             '/api/host/start', '/api/host/gathering', '/api/host/stop', '/api/host/pause', '/api/host/resume',
             '/api/host/skip', '/api/host/clear-queue', '/api/host/end-session', '/api/host/settings',
-            '/api/host/player-restart', '/api/host/reconcile',
+            '/api/host/player-restart', '/api/host/reconcile', '/api/host/shopdesk-play-now',
         ):
             raise f.Failure('Wait for the current announcement to finish.')
+        if route == '/api/host/shopdesk-queue':
+            self.limit(('submit', sid), 60)
+            if not body.get('device') or body['device'] != self.device:
+                raise f.Failure('Select the playback player in Host Desk and try again.')
+            return self.submit(sid, body.get('uri'), body.get('approved_limit')) or {'ok':True}
+        if route == '/api/host/shopdesk-play-now':
+            self.limit(('submit', sid), 60)
+            uri = body.get('uri')
+            if not isinstance(uri, str):
+                raise f.Failure('Choose a track from search.')
+            return self.shopdesk_play_now(sid, body.get('device'), uri, body.get('approved_limit'))
         if route == '/api/host/announcement-play-saved':
             return self.play_saved_announcement(body)
         if route == '/api/host/announcement-library-save':
@@ -1335,6 +1384,8 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures,
             self.skip_request()
             self.request_playback_refresh()
         elif route in ('/api/host/pause', '/api/host/resume'):
+            if 'device' in body and body['device'] != self.device:
+                raise f.Failure('The playback player changed. Check the current track and try again.')
             if route.endswith('/resume') and self.timeline_paused():
                 self.timeline_playback_control(True)
                 return {'ok':True}
@@ -1371,8 +1422,8 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures,
         return {'ok': True}
 
 
-STATIC_FILES = {'/display.webmanifest': 'display.webmanifest', '/host.webmanifest': 'host.webmanifest', '/legacy': 'legacy.html', '/legacy/': 'legacy.html', '/legacy.js': 'legacy.js', '/legacy.css': 'legacy.css', '/site.webmanifest': 'site.webmanifest', '/favicon.png': 'favicon.png', '/playlists.js': 'playlists.js', '/room.js': 'room.js', '/room.css': 'room.css', '/display': 'index.html', '/': 'index.html', '/host': 'index.html', '/app.js': 'app.js', '/style.css': 'style.css', '/foxtunes-logo.png': 'foxtunes-logo.png', '/vendor/qrcode.min.js': 'vendor/qrcode.min.js', '/kiosk.js': 'kiosk.js', '/host.js': 'host.js', '/host.css': 'host.css'}
-STATIC_TYPES = {'display.webmanifest': 'application/manifest+json', 'host.webmanifest': 'application/manifest+json', 'legacy.html': 'text/html; charset=utf-8', 'legacy.js': 'text/javascript', 'legacy.css': 'text/css', 'site.webmanifest': 'application/manifest+json', 'favicon.png': 'image/png', 'playlists.js': 'text/javascript', 'room.js': 'text/javascript', 'room.css': 'text/css', 'index.html': 'text/html; charset=utf-8', 'app.js': 'text/javascript', 'style.css': 'text/css', 'foxtunes-logo.png': 'image/png', 'vendor/qrcode.min.js': 'text/javascript', 'kiosk.js': 'text/javascript', 'host.js': 'text/javascript', 'host.css': 'text/css'}
+STATIC_FILES = {'/host?mode=shopdesk': 'shopdesk.html', '/shopdesk.js': 'shopdesk.js', '/shopdesk.css': 'shopdesk.css', '/display.webmanifest': 'display.webmanifest', '/host.webmanifest': 'host.webmanifest', '/legacy': 'legacy.html', '/legacy/': 'legacy.html', '/legacy.js': 'legacy.js', '/legacy.css': 'legacy.css', '/site.webmanifest': 'site.webmanifest', '/favicon.png': 'favicon.png', '/playlists.js': 'playlists.js', '/room.js': 'room.js', '/room.css': 'room.css', '/display': 'index.html', '/': 'index.html', '/host': 'index.html', '/app.js': 'app.js', '/style.css': 'style.css', '/foxtunes-logo.png': 'foxtunes-logo.png', '/vendor/qrcode.min.js': 'vendor/qrcode.min.js', '/kiosk.js': 'kiosk.js', '/host.js': 'host.js', '/host.css': 'host.css'}
+STATIC_TYPES = {'shopdesk.html': 'text/html; charset=utf-8', 'shopdesk.js': 'text/javascript', 'shopdesk.css': 'text/css', 'display.webmanifest': 'application/manifest+json', 'host.webmanifest': 'application/manifest+json', 'legacy.html': 'text/html; charset=utf-8', 'legacy.js': 'text/javascript', 'legacy.css': 'text/css', 'site.webmanifest': 'application/manifest+json', 'favicon.png': 'image/png', 'playlists.js': 'text/javascript', 'room.js': 'text/javascript', 'room.css': 'text/css', 'index.html': 'text/html; charset=utf-8', 'app.js': 'text/javascript', 'style.css': 'text/css', 'foxtunes-logo.png': 'image/png', 'vendor/qrcode.min.js': 'text/javascript', 'kiosk.js': 'text/javascript', 'host.js': 'text/javascript', 'host.css': 'text/css'}
 
 
 def handler(app):
@@ -1384,7 +1435,7 @@ def handler(app):
         fingerprint.update(url.encode())
         fingerprint.update(hashlib.sha256(raw).digest())
     frontend_revision = fingerprint.hexdigest()[:20]
-    for path in ('/', '/host', '/display'):
+    for path in ('/', '/host', '/display', '/host?mode=shopdesk'):
         raw = assets[path]
         for url, content in assets.items():
             if url.endswith(('.css', '.js')):
@@ -1441,8 +1492,11 @@ def handler(app):
                     if parsed.path == '/api/frontend-version':
                         self.respond(200, {'revision': frontend_revision})
                         return
-                    if parsed.path in assets:
-                        self.respond(200, assets[parsed.path], STATIC_TYPES[STATIC_FILES[parsed.path]])
+                    asset_path = parsed.path
+                    if asset_path == '/host' and parse_qs(parsed.query).get('mode') == ['shopdesk']:
+                        asset_path = '/host?mode=shopdesk'
+                    if asset_path in assets:
+                        self.respond(200, assets[asset_path], STATIC_TYPES[STATIC_FILES[asset_path]])
                         return
                     if parsed.path.startswith('/api/local-art/'):
                         with app.lock:

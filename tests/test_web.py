@@ -50,6 +50,26 @@ class WebTests(unittest.TestCase):
         self.app.db.close()
         self.temp.cleanup()
 
+    def test_shopdesk_play_now_preserves_other_requests_and_requires_host(self):
+        guest, host = self.sessions[:2]
+        self.app.sessions[host]['host'] = True
+        self.app.device = 'speaker'
+        route = '/api/host/shopdesk-play-now'
+        body = {'device':'speaker','uri':B}
+        self.app.submit(guest, A)
+        with self.assertRaises(PermissionError):
+            self.app.action(guest, route, body)
+        with self.assertRaises(PermissionError):
+            self.app.action(guest, '/api/host/shopdesk-queue', body)
+        with self.assertRaisesRegex(f.Failure, 'Select the playback player'):
+            self.app.action(host, route, dict(body, device='other'))
+        gathering = self.app.meta('gathering')
+        self.assertEqual(self.app.action(host, route, body), {'ok':True})
+        rows = {row['uri']:row['state'] for row in self.app.queue(host)}
+        self.assertEqual(rows, {A:'waiting', B:'accepted'})
+        self.assertEqual(self.app.meta('gathering'), gathering)
+        self.assertFalse(self.app.enabled)
+
     def test_vote_order_ties_duplicate_vote_and_lock(self):
         for sid, uri in zip(self.sessions, (A, B, C)):
             self.app.submit(sid, uri)
@@ -393,6 +413,10 @@ class WebTests(unittest.TestCase):
         try:
             with clients[0].open(base+'/host') as response:
                 html = response.read().decode()
+            with clients[0].open(base+'/host?mode=shopdesk') as response:
+                compact = response.read().decode()
+            self.assertIn('<title>UnicornTunes ShopDesk</title>', compact)
+            self.assertRegex(compact, r'src="/shopdesk\.js\?v=[0-9a-f]{12}"')
             self.assertIn('<title>Host Desk</title>', html)
             self.assertIn('href="/host.webmanifest"', html)
             self.assertRegex(html, r'src="/app\.js\?v=[0-9a-f]{12}"')

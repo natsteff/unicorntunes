@@ -28,6 +28,7 @@ jobs:
           node --check web/legacy.js
           node --check web/kiosk.js
           node --check web/host.js
+          node --check web/shopdesk.js
       - run: node --test tests/test_kiosk.cjs
       - run: python -m unittest discover -s tests -v
       - name: Validate Compose

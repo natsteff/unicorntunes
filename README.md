@@ -84,6 +84,10 @@ Waiting requests take priority over background music. Once the last request ends
 
 **Player Alias Name** shows the name reported by Spotify Connect until you save a custom name. The alias appears in UnicornTunes, including the default guest welcome. Save a blank field to return to the reported name.
 
+### ShopDesk mini player
+
+Open `/host?mode=shopdesk` on your UnicornTunes server for a compact view of the current track. Sign in to pause or resume playback, search tracks or artists, and choose **Play now** or **Add to queue**. The mini player uses the player already selected in Host Desk. **Resume** resumes audio. Use Host Desk to restart automatic request handoff.
+
 ### Reuse a gathering setup
 
 Choose **Gathering Setup → New gathering profile** to save a recurring event such as Girls Night or Bourbon Night. A profile stores background music, fair queue, content and duration rules, repeat cooldown, the guest theme and suggested searches, Guest Page visibility, and an optional Timeline. Use **Clone** to create an editable copy of a saved profile. Leave its background blank to use the selected player’s usual choice. Profiles stay available until you delete them. Editing or deleting a profile leaves the active gathering and past Room stats intact.
