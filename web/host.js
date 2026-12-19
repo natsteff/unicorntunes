@@ -618,7 +618,9 @@ function initializeHostDesk() {
         $('save').hidden=running&&!dirty&&!moving&&!startingGathering&&!startingEveryday;
         $('host-pending').hidden=!dirty;
         $('host-pending').textContent='Changes not yet applied. '+(running?'Moving or restarting can affect playback.':'Start the session to apply them.');
-        $('host-start-help').textContent=playbackUnavailable?'This player is unavailable. Power it on and refresh players to start playback.':startingGathering?'Start the selected gathering and reset Tonight stats and protected turns.':startingEveryday?'Use everyday rules and keep waiting requests.':running?(moving?'Move playback and future requests to the selected player.':'Session running. Choose another player above to move the session.'):'Activate the selected player and enable automatic requests. Shuffle and repeat are turned off.';
+        $('host-start-help').textContent=playbackUnavailable?(browseOption?.dataset.availability==='spotify_missing'?
+            'The player is reachable but missing from Spotify. Check its Soloist login and clock sync, then refresh players.':
+            'This player is unavailable. Power it on and refresh players to start playback.'):startingGathering?'Start the selected gathering and reset Tonight stats and protected turns.':startingEveryday?'Use everyday rules and keep waiting requests.':running?(moving?'Move playback and future requests to the selected player.':'Session running. Choose another player above to move the session.'):'Activate the selected player and enable automatic requests. Shuffle and repeat are turned off.';
     };
     let accountTimer, accountLoading=false, accountLoaded=false;
     function showAccount(value){const label=value.status==='verified'?value.display_name:value.status==='not_connected'?'Not connected':'Unable to verify';$('host-account-summary').textContent='Spotify account: '+label;$('host-playback-account').textContent=value.status==='verified'?value.display_name:'';$('host-account-details').textContent=label+(value.verified_at?' · Verified '+new Date(value.verified_at*1000).toLocaleString():'');}

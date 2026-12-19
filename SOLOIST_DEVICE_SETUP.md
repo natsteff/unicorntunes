@@ -83,8 +83,23 @@ RestartPreventExitStatus=10
 WantedBy=default.target
 ```
 
+### Wait for clock synchronization before starting Soloist
+
+On a systemd Linux player, confirm automatic time synchronization is enabled with `timedatectl status`. If this player uses an NTP service that reports through systemd and synchronization is disabled, enable it using `sudo timedatectl set-ntp true`.
+
+From the UnicornTunes checkout, run as the Soloist service user. This applies to both new and existing players.
+
 ```sh
+install -D -m 644 deploy/soloist.service.d/10-clock-sync.conf \
+  "$HOME/.config/systemd/user/soloist.service.d/10-clock-sync.conf"
 systemctl --user daemon-reload
+```
+
+Soloist checks the system clock before starting. If synchronization takes longer than 60 seconds, systemd retries the startup. The drop-in takes effect at the next service start. For an existing player, apply it on the next normal power cycle or restart Soloist when ready to interrupt playback.
+
+For a new install, start and enable the service.
+
+```sh
 systemctl --user enable --now soloist.service
 systemctl --user is-active soloist.service
 ```
@@ -100,7 +115,7 @@ We recommend a dedicated Spotify Premium account for UnicornTunes. Use it for bo
 3. Open **Host Desk → Playback → Refresh players** and select the new player. Click **Start session** when ready. If another session is running, **Move session here** transfers it and keeps the shared queue.
 4. On the Guest Page, request one Spotify track and check that it plays on the selected board. Reboot the player once and confirm Soloist starts without an SSH login. Manual session start is available with Spotify Connect alone.
 
-If Host Desk shows **reachable, missing from Spotify**, the linked player responded over its managed connection. The Spotify account authorized in UnicornTunes did not list it. Check **Setup & troubleshooting → Connected Spotify account** and the Soloist user service’s journal. If the current boot is still waiting for login, use Soloist’s pairing flow as the audio user with the service’s existing data directory and the account authorized in UnicornTunes. [Spotify Soloist authentication](https://developer.spotify.com/documentation/soloist/concepts/authentication)
+If Host Desk shows **reachable, missing from Spotify**, the linked player responded over its managed connection. The Spotify account authorized in UnicornTunes did not list it. Check **Setup & troubleshooting → Connected Spotify account** and the Soloist user service’s journal. If login failed before the clock synchronized, wait until `timedatectl show --property=NTPSynchronized --value` returns `yes`, then restart Soloist and refresh players. Install the [clock synchronization drop-in](#wait-for-clock-synchronization-before-starting-soloist) for future boots. If the current boot is still waiting for login, use Soloist’s pairing flow as the audio user with the service’s existing data directory and the account authorized in UnicornTunes. [Spotify Soloist authentication](https://developer.spotify.com/documentation/soloist/concepts/authentication)
 
 Refresh players after pairing. If you test playback from another Spotify app on the same account, selecting the board can move audio away from a session already playing elsewhere.
 
