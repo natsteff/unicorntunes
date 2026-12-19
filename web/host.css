@@ -188,3 +188,11 @@
 #host-panel-player .host-settings-form [role="status"]:empty { display: none; }
 #host-library-role-form + .host-maintenance { margin: 12px 0; }
 #host-library-preview-status progress { width: min(100%, 16rem); vertical-align: middle; }
+
+#host-player-sections { margin: 0 0 12px; }
+#host-player-sections button { min-height: 44px; }
+#host-panel-player > .host-card { padding: 16px; }
+#host-panel-player > .host-card:is(section,div) { scroll-margin-top: 12px; }
+.host-setting-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+.host-setting-fields input { display: block; }
+@media (max-width: 560px) { .host-setting-fields { grid-template-columns: 1fr; } }

@@ -791,7 +791,7 @@ class RoomFeatures(RequestHistory):
                     for device, status in self.meta('boot_start_status', {}).items()
                 } if host else {},
                 'soloist_expiry_warning': expiry_warning,
-                'soloist_schedule_warning': self.meta('soloist_update_schedule_message', '') if host else '',
+                'soloist_schedule_messages': self.meta('soloist_update_schedule_messages', {}) if host else {},
                 'guest_library': {'device':self.device, 'name':player_name} if self.local_bound() else None,
                 'player_welcomes': welcomes if host else {},
                 'player_main_headline': headline_modes if host else {},

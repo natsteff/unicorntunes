@@ -161,9 +161,14 @@ class LocalPlayback:
         self.local_active=self.meta('local_active')
         self.local_error=''
         self.player_missing=False
-        self.soloist_maintenance_job = None
+        self.soloist_maintenance_jobs = {}
+        schedule = self.meta('soloist_update_schedule', {})
+        if 'enabled' in schedule:
+            owner = self.linked_player(self.device)
+            if schedule.pop('enabled') and owner and owner.config.get('enabled'):
+                schedule['players'] = {self.device: True}
+            self.set_meta('soloist_update_schedule', schedule)
         self.soloist_session_check = None
-        self.soloist_status_due = 0
         self.boot_probe = None
         self.boot_probe_devices = {}
         self.spotify_volume_restore = {}
@@ -1345,20 +1350,30 @@ class LocalPlayback:
         # A startup may have targeted a new device that was never committed as the saved player.
         return self.finish_session_end(device, progress, warning=' '.join(warnings))
 
-    def soloist_update(self, action):
-        if not self.local_bound():
-            raise f.Failure('Select the linked Unicorn Player and save its player connection first.')
-        if self.soloist_maintenance_job and self.soloist_maintenance_job.get('pending'):
-            raise f.Failure('Soloist is checking or staging an update.')
+    def soloist_connection(self, device):
+        provider = self.linked_player(device)
+        if not provider or not provider.config.get('enabled'):
+            raise f.Failure('Select a linked Unicorn Player in Player settings.')
+        return provider
+
+    def soloist_apply_idle(self, device):
+        if (self.startup_pending or self.timeline_media_active() or self.library_writes_running(device)
+                or (device == self.device and (self.enabled or self.local_active or self.db.execute(
+                    "SELECT 1 FROM songs WHERE state IN ('sending','accepted','queued','uncertain','playing')"
+                ).fetchone()))):
+            raise f.Failure('Wait for the player to be idle before updating Soloist.')
+        playback = self.api.call('/me/player')
+        if playback.get('is_playing') and (playback.get('device') or {}).get('id') in (None, device):
+            raise f.Failure('Spotify is playing. Soloist maintenance was deferred.')
+
+    def soloist_update(self, action, device):
+        connection = self.soloist_connection(device)
+        if self.soloist_maintenance_jobs.get(device, {}).get('pending'):
+            raise f.Failure('Soloist is checking or staging an update on this player.')
         if action == 'apply':
-            if self.enabled or self.local_active or self.db.execute(
-                "SELECT 1 FROM songs WHERE state IN ('sending','accepted','queued','uncertain','playing')"
-            ).fetchone():
-                raise f.Failure('Stop the session and resolve active playback before updating Soloist.')
-            if self.api.call('/me/player').get('is_playing'):
-                raise f.Failure('Spotify is playing. Soloist maintenance was deferred.')
+            self.soloist_apply_idle(device)
         try:
-            result = self.local.call('soloist_update_'+action)
+            result = connection.call('soloist_update_'+action)
         except f.Failure as error:
             if 'Unknown action' in str(error):
                 raise f.Failure('Install the updated agent on the linked Unicorn Player first.') from error
@@ -1366,16 +1381,19 @@ class LocalPlayback:
         if action == 'apply':
             try:
                 devices = self.api.call('/me/player/devices').get('devices', [])
-                discovered = any(item.get('id') == self.device and not item.get('is_restricted') for item in devices)
+                discovered = any(item.get('id') == device and not item.get('is_restricted') for item in devices)
             except f.Failure:
                 discovered = False
             result['discovery_confirmed'] = discovered
-            self.set_meta('soloist_update_result', result)
+            results = self.meta('soloist_update_results', {})
+            results[device] = result
+            self.set_meta('soloist_update_results', results)
         elif action == 'status':
-            previous = self.meta('soloist_update_result', {})
+            previous = self.meta('soloist_update_results', {}).get(device, {})
             if previous.get('installed') == result.get('installed'):
                 result['discovery_confirmed'] = previous.get('discovery_confirmed')
-        self.set_meta('soloist_update_status', {'device':self.device, **result})
+        if device == self.device:
+            self.set_meta('soloist_update_status', {'device':device, **result})
         return result
 
     def check_soloist_on_session_start(self):
@@ -1401,14 +1419,12 @@ class LocalPlayback:
         if job['result'] and job['device'] == self.device and job['connection'] is self.local:
             self.set_meta('soloist_update_status', {**job['result'], 'device':self.device})
 
-    def queue_soloist_update(self, action):
-        if not self.local_bound():
-            raise f.Failure('Select the linked Unicorn Player and save its player connection first.')
-        if self.soloist_maintenance_job and self.soloist_maintenance_job.get('pending'):
-            raise f.Failure('Soloist is already checking or staging an update.')
-        connection = self.local
-        job = {'device': self.device, 'pending': True}
-        self.soloist_maintenance_job = job
+    def queue_soloist_update(self, action, device):
+        connection = self.soloist_connection(device)
+        if self.soloist_maintenance_jobs.get(device, {}).get('pending'):
+            raise f.Failure('Soloist is already checking or staging an update on this player.')
+        job = {'pending':True, 'connection':connection}
+        self.soloist_maintenance_jobs[device] = job
 
         def run():
             try:
@@ -1427,32 +1443,32 @@ class LocalPlayback:
         from datetime import datetime
         from zoneinfo import ZoneInfo
         settings = self.meta('soloist_update_schedule', {})
-        if not self.local_bound():
-            return
-        if settings.get('enabled') and time.monotonic() >= self.soloist_status_due:
-            self.soloist_status_due = time.monotonic() + 3600
-            try:
-                self.soloist_update('status')
-            except f.Failure:
-                pass
-        if not settings.get('enabled') or self.enabled or self.local_active:
-            return
         now = datetime.now(ZoneInfo(self.room['timezone']))
-        if now.hour != settings['hour']:
+        if now.hour != settings.get('hour', 3):
             return
-        key = now.strftime('%Y-%m-%d')
-        if self.meta('soloist_update_attempt') == key:
-            return
-        self.set_meta('soloist_update_attempt', key)
-        try:
-            if self.soloist_update('status').get('staged'):
+        today = now.strftime('%Y-%m-%d')
+        attempts = self.meta('soloist_update_attempts', {})
+        messages = self.meta('soloist_update_schedule_messages', {})
+        for device, opted_in in settings.get('players', {}).items():
+            provider = self.linked_player(device)
+            if not opted_in or not provider or not provider.config.get('enabled') or attempts.get(device) == today:
+                continue
+            try:
+                self.soloist_apply_idle(device)
                 devices = self.api.call('/me/player/devices').get('devices', [])
-                if not any(item.get('id') == self.device and not item.get('is_restricted') for item in devices):
-                    raise f.Failure('Scheduled update deferred because the linked Spotify player is not available.')
-                self.soloist_update('apply')
-            self.set_meta('soloist_update_schedule_message', '')
-        except f.Failure as error:
-            self.set_meta('soloist_update_schedule_message', str(error))
+                if not any(item.get('id') == device and not item.get('is_restricted') for item in devices):
+                    raise f.Failure('Scheduled update deferred because the linked Spotify player is unavailable.')
+                staged = self.soloist_update('status', device).get('staged')
+                if staged and provider.call('status').get('state') != 'stop':
+                    raise f.Failure('Local playback is active. Soloist maintenance was deferred.')
+                attempts[device] = today
+                self.set_meta('soloist_update_attempts', attempts)
+                if staged:
+                    self.soloist_update('apply', device)
+                messages.pop(device, None)
+            except f.Failure as error:
+                messages[device] = str(error)
+            self.set_meta('soloist_update_schedule_messages', messages)
 
     def local_action(self,sid,route,body):
         if route in ('/api/host/playback-helper-check', '/api/host/playback-helper-update'):
@@ -1568,26 +1584,37 @@ class LocalPlayback:
             return {'version':version,'ready':ready,'shutdown_supported':type(version) is int and version >= 10}
         if route == '/api/host/soloist-update':
             action = body.get('action', 'status')
+            device = body.get('device', self.device)
+            schedule = self.meta('soloist_update_schedule', {})
             if action == 'schedule':
-                hour, enabled = body.get('hour'), body.get('enabled')
-                if type(hour) is not int or not 0 <= hour <= 23 or type(enabled) is not bool:
+                hour, warn_days = body.get('hour'), body.get('warn_days', 14)
+                if type(hour) is not int or not 0 <= hour <= 23:
                     raise f.Failure('Choose a maintenance hour from 0 to 23.')
-                warn_days = body.get('warn_days', self.meta('soloist_update_schedule', {}).get('warn_days', 14))
                 if type(warn_days) is not int or not 0 <= warn_days <= 90:
                     raise f.Failure('Choose an expiry warning threshold from 0 to 90 days.')
-                self.set_meta('soloist_update_schedule', {'hour':hour, 'enabled':enabled, 'warn_days':warn_days})
+                self.set_meta('soloist_update_schedule', dict(schedule, hour=hour, warn_days=warn_days))
+                return {'ok':True}
+            if not isinstance(device, str) or not device:
+                raise f.Failure('Select a linked Unicorn Player in Player settings.')
+            connection = self.soloist_connection(device)
+            if action == 'opt-in':
+                enabled = body.get('enabled')
+                if type(enabled) is not bool:
+                    raise f.Failure('Choose whether to apply staged updates when idle.')
+                schedule.setdefault('players', {})[device] = enabled
+                self.set_meta('soloist_update_schedule', schedule)
                 return {'ok':True}
             if action in ('check', 'stage'):
-                return self.queue_soloist_update(action)
+                return self.queue_soloist_update(action, device)
             if action == 'job':
-                job = self.soloist_maintenance_job
-                if not job or not self.local_bound() or job['device'] != self.device:
-                    raise f.Failure('No update check is running for the linked player.')
-                return {key:value for key,value in job.items() if key != 'device'}
+                job = self.soloist_maintenance_jobs.get(device)
+                if not job or job['connection'] is not connection:
+                    raise f.Failure('No update check is running for this player.')
+                return {key:value for key,value in job.items() if key != 'connection'}
             if action not in ('status', 'apply'):
                 raise f.Failure('Unknown Soloist maintenance action.')
-            result = self.soloist_update(action)
-            result['schedule_message'] = self.meta('soloist_update_schedule_message', '')
+            result = self.soloist_update(action, device)
+            result['schedule_message'] = self.meta('soloist_update_schedule_messages', {}).get(device, '')
             return result
         if route in ('/api/host/output-volume', '/api/host/output-volume-status'):
             device = body.get('device')

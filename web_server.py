@@ -1038,11 +1038,16 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures,
                     'background_defaults', 'boot_start_status', 'shutdown_progress',
                     'local_library_space', 'local_library_index_verified_at', 'local_library_filenames', 'additional_local_players',
                     'player_spotify_volume', 'player_spotify_volume_boot', 'local_library_verified',
-                    'playback_helpers_verified'):
+                    'playback_helpers_verified', 'soloist_update_results', 'soloist_update_attempts',
+                    'soloist_update_schedule_messages'):
             values = self.meta(key, {})
             if device in values:
                 values.pop(device)
                 updates[key] = values
+        soloist_schedule = self.meta('soloist_update_schedule', {})
+        if device in soloist_schedule.get('players', {}):
+            soloist_schedule['players'].pop(device)
+            updates['soloist_update_schedule'] = soloist_schedule
         credentials = self.shutdown_shortcut_credentials()
         if device in credentials:
             credentials.pop(device)

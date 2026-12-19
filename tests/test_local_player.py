@@ -442,6 +442,36 @@ class LocalPlayerTests(unittest.TestCase):
                         {'action':'schedule','enabled':False,'hour':3,'warn_days':7})
         self.assertIsNone(self.app.room_state(self.sid)['soloist_expiry_warning'])
 
+    def test_soloist_schedule_updates_idle_settings_player_while_other_player_plays(self):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        self.app.device = 'garage'
+        self.app.enabled = True
+        self.app.local_config.update(enabled=True, device='garage')
+        garage = self.app.local
+        garage.call = Mock()
+        self.app.action(self.sid, '/api/host/local-config',
+                        dict(enabled=True, host='lounge.example', user='audio', device='lounge'))
+        lounge = self.app.linked_player('lounge')
+        lounge.call = Mock(side_effect=[{'staged':{'version':'next'}}, {'state':'stop'}, {'installed':{'version':'next'}}])
+        devices = [{'id':'garage'}, {'id':'lounge'}]
+        self.app.api.api.call.side_effect = lambda path, *args: (
+            {'is_playing':True, 'device':{'id':'garage'}} if path == '/me/player' else {'devices':devices})
+        route = '/api/host/soloist-update'
+        hour = datetime.now(ZoneInfo(self.app.room['timezone'])).hour
+        self.app.action(self.sid, route, {'action':'schedule','hour':hour,'warn_days':14})
+        for device in ('garage','lounge'):
+            self.app.action(self.sid, route, {'action':'opt-in','device':device,'enabled':True})
+        self.app.scheduled_soloist_update()
+        self.app.scheduled_soloist_update()
+
+        self.assertEqual([call.args[0] for call in lounge.call.call_args_list],
+                         ['soloist_update_status','status','soloist_update_apply'])
+        garage.call.assert_not_called()
+        self.assertEqual(self.app.device, 'garage')
+        self.assertTrue(self.app.enabled)
+
     def test_soloist_update_rejects_active_playback_before_remote_apply(self):
         self.app.local_config.update(enabled=True, device='speaker')
         self.app.device = 'speaker'

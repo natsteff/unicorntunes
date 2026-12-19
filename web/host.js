@@ -225,16 +225,15 @@ function initializeHostDesk() {
           <button id="host-hide-device" type="button" class="secondary">Hide Device</button>
           <details id="host-hidden-devices"><summary>Hidden devices</summary><ul id="host-hidden-device-list"></ul></details>
           <p id="host-device-management-status" role="status"></p></div>
-        <div class="host-card">
-          <form id="host-player-alias-form" class="host-settings-form">
-            <label for="host-player-alias">Player Alias Name</label>
-            <input id="host-player-alias" type="text" maxlength="100" aria-describedby="host-player-alias-help">
-            <p id="host-player-alias-help" class="muted">Use a friendly name in UnicornTunes. Clear the field to restore the Spotify Connect name.</p>
-
-            <p id="host-player-alias-status" role="status"></p>
-          </form>
-        </div>
-        <div class="host-card"><h4>Local music library</h4>
+        <nav id="host-player-sections" class="buttons" aria-label="Player settings sections">
+          <button type="button" class="secondary" data-player-section="host-player-library">Local library</button>
+          <button type="button" class="secondary" data-player-section="host-audio-levels">Volume</button>
+          <button type="button" class="secondary" data-player-section="host-player-requests">Requests</button>
+          <button type="button" class="secondary" data-player-section="host-player-identity">Name &amp; welcome</button>
+          <button type="button" class="secondary" data-player-section="host-player-shortcuts">Apple Shortcuts</button>
+          <button type="button" class="secondary" data-player-section="host-soloist-card">Soloist</button>
+        </nav>
+        <div class="host-card" id="host-player-library"><h4>Local music library</h4>
           <form id="host-library-role-form" class="host-settings-form">
             <label for="host-library-role">Library role</label>
             <select id="host-library-role"><option value="solitary">Solitary</option><option value="parent">Parent</option><option value="child">Child</option></select>
@@ -282,7 +281,7 @@ function initializeHostDesk() {
         <div class="host-card" id="host-announcement-upload-card"><h4>Announcements</h4>
           <p>MP3s uploaded here go into the shared announcement library. Use Announcements in Playback to play them on the current linked player.</p>
         </div>
-        <div class="host-card"><h4>Guest request rules</h4>
+        <div class="host-card" id="host-player-requests"><h4>Guest request rules</h4>
           <form id="host-player-waiting-limit" class="host-settings-form">
             <label for="host-waiting-limit">Waiting requests per guest</label>
             <input type="number" id="host-waiting-limit" min="1" max="1000">
@@ -299,7 +298,7 @@ function initializeHostDesk() {
             <p id="host-blocklists-status" role="status"></p>
           </form>
         </div>
-        <div class="host-card"><h4>Apple Shortcuts</h4>
+        <div class="host-card" id="host-player-shortcuts"><h4>Apple Shortcuts</h4>
           <form id="host-player-shortcut-links" class="host-settings-form">
             <label for="host-shortcut-import-link">NFC End Session shortcut iCloud link</label><input id="host-shortcut-import-link" type="url" maxlength="2048">
             <a id="host-open-shortcut-import" target="_blank" rel="noopener noreferrer" hidden>Open shared shortcut</a>
@@ -320,7 +319,15 @@ function initializeHostDesk() {
         </div>
         <div class="host-card"><h4>Default background music</h4><p id="host-default-player"></p>
         <p id="host-default-name"></p><label class="host-inline-toggle"><input id="host-background-shuffle" type="checkbox"> Shuffle background playlist</label><p id="host-background-shuffle-status" role="status"></p><button type="button" class="secondary" data-background-pick="player">Browse Spotify playlists</button><form class="host-settings-form" id="host-background-form"><label for="host-background-uri">Spotify playlist, album or artist link or URI</label><input id="host-background-uri" type="text" maxlength="200"></form><p id="host-default-status" role="status"></p></div>
-        <div class="host-card"><h4>Guest welcome</h4>
+        <div class="host-card" id="host-player-identity"><h4>Player name &amp; guest welcome</h4>
+          <form id="host-player-alias-form" class="host-settings-form">
+            <label for="host-player-alias">Player Alias Name</label>
+            <input id="host-player-alias" type="text" maxlength="100" aria-describedby="host-player-alias-help">
+            <p id="host-player-alias-help" class="muted">Use a friendly name in UnicornTunes. Clear the field to restore the Spotify Connect name.</p>
+
+            <p id="host-player-alias-status" role="status"></p>
+          </form>
+
           <label class="host-inline-toggle"><input type="checkbox" id="host-main-headline-mode"> Use the Main headline</label>
           <p id="host-headline-mode-status" role="status"></p>
           <div id="host-inherited-preview" hidden><strong>Headline Preview:</strong><p id="host-main-headline-preview" class="headline-preview"></p></div><form id="host-player-welcome-form" class="host-settings-form">
@@ -362,6 +369,24 @@ function initializeHostDesk() {
           </div>
           <p class="muted">Use the stereo’s physical volume knob or remote for the final speaker level.</p>
         </section>
+        <section class="host-card" id="host-soloist-card" hidden>
+          <h4 id="host-soloist-heading" tabindex="-1">Soloist updates</h4>
+          <p id="host-soloist-player"></p>
+          <div class="buttons">
+            <button type="button" class="secondary" data-soloist-action="status">Read update status</button>
+            <button type="button" class="secondary" data-soloist-action="check">Check for update</button>
+            <button type="button" class="secondary" data-soloist-action="stage">Download and stage</button>
+            <button type="button" class="secondary" data-soloist-action="apply">Apply and restart</button>
+          </div>
+          <p id="host-soloist-update-status" role="status"></p>
+          <form id="host-soloist-opt-in" class="host-settings-form">
+            <label class="host-inline-toggle"><input type="checkbox" id="host-soloist-scheduled"> Apply staged updates when this player is idle</label>
+            <p id="host-soloist-opt-in-status" role="status"></p>
+          </form>
+          <p class="muted">The optional player timer checks and stages new builds. Automatic installation uses the shared maintenance hour.
+            <button type="button" class="secondary" data-host-go="application" id="host-soloist-settings-link">Open maintenance schedule</button>
+          </p>
+        </section>
         <div id="host-local-slot"></div>
         <div class="host-card" id="host-playback-helper-card" hidden>
           <h4>Playback helper</h4>
@@ -384,6 +409,21 @@ function initializeHostDesk() {
         <div class="host-card"><h4>House background playlist</h4><p>Used when the gathering and player have no background selection.</p>
         <p id="host-house-name"></p><button type="button" class="secondary" data-background-pick="house">Browse Spotify playlists</button>
         <form class="host-settings-form" id="host-house-form"><label for="host-house-uri">Spotify link or URI</label><input id="host-house-uri" type="text" maxlength="200"></form><p id="host-house-status" role="status"></p></div>
+        <section class="host-card">
+          <h4 id="host-soloist-schedule-heading" tabindex="-1">Soloist maintenance schedule</h4>
+          <p>These defaults apply across linked players. Enable automatic installation for each player in Player settings.</p>
+          <form id="host-soloist-schedule" class="host-settings-form">
+            <div class="host-setting-fields">
+              <label for="host-soloist-hour">Maintenance hour (0–23, UnicornTunes timezone)
+                <input type="number" id="host-soloist-hour" min="0" max="23" value="3" required>
+              </label>
+              <label for="host-soloist-warn-days">Warn before expiry (days)
+                <input type="number" id="host-soloist-warn-days" min="0" max="90" value="14" required>
+              </label>
+            </div>
+            <p id="host-soloist-schedule-status" role="status"></p>
+          </form>
+        </section>
       </section>
       <section id="host-panel-setup" class="host-panel" role="tabpanel" aria-labelledby="host-tab-setup" tabindex="0" hidden>
         <div class="host-card"><h4>Guest kiosk</h4>
@@ -407,13 +447,6 @@ function initializeHostDesk() {
         </div>
         <div class="host-card"><h4>Generate QR Code Flyer</h4><p>Download a 5 × 8.5 inch portrait PDF with the guest address and QR code.</p>
           <div class="buttons"><a href="/api/host/qr-flyer.pdf" download="unicorntunes-qr-flyer.pdf">Color PDF</a><a href="/api/host/qr-flyer.pdf?format=bw" download="unicorntunes-qr-flyer-bw.pdf">Black-and-white PDF</a></div>
-        </div>
-        <div class="host-card"><h4 id="host-soloist-heading" tabindex="-1">Soloist updates</h4>
-          <p>Check for an official ARM64 build and download it to the linked player. The optional weekly timer on the player checks and stages a newer build when the installed build is within 30 days of expiry. Without the timer, use the buttons below.</p>
-          <div class="buttons"><button type="button" class="secondary" data-soloist-action="status">Read update status</button><button type="button" class="secondary" data-soloist-action="check">Check for update</button><button type="button" class="secondary" data-soloist-action="stage">Download and stage</button><button type="button" class="secondary" data-soloist-action="apply">Apply and restart</button></div>
-          <p class="muted">Install a staged build with Apply and restart, or enable installation during the maintenance hour when playback can be confirmed idle. If the timer fails or no newer build is available, check update status. The expiry warning checks the installed build when a session starts, even when a replacement is staged.</p>
-          <p id="host-soloist-update-status" role="status"></p>
-          <form id="host-soloist-schedule" class="host-settings-form"><label><input type="checkbox" id="host-soloist-scheduled"> Apply staged updates when idle</label><label for="host-soloist-hour">Maintenance hour (0–23, UnicornTunes timezone)</label><input type="number" id="host-soloist-hour" min="0" max="23" value="3" required><label for="host-soloist-warn-days">Warn before expiry (days)</label><input type="number" id="host-soloist-warn-days" min="0" max="90" value="14" required></form>
         </div>
         <div class="host-card" id="host-spotify-slot"><h4>Spotify authorization</h4><p class="muted">Use the same Spotify account as the playback device. Reconnect only when changing accounts, granting permissions or fixing authorization.</p></div>
         <div class="host-card"><h4>Connected Spotify account</h4><p id="host-account-details" role="status">Checking authorization…</p><p class="muted">This is UnicornTunes' authorized Spotify account. It does not independently verify Soloist pairing. Account checks are cached for up to five minutes.</p><button id="host-account-refresh" type="button" class="secondary">Check account</button></div><div class="host-card"><h4>Playback diagnostics</h4><p>Download recent actions, transitions and failures for troubleshooting. Credentials, account names and raw Spotify responses are omitted. Track/player identifiers are hashed. Reports cover recent activity since this container started.</p><button id="host-diagnostics-download" type="button" class="secondary">Download diagnostic report</button><p id="host-diagnostics-status" role="status"></p></div><div class="host-card" id="host-recovery-slot"></div><button type="button" class="secondary" data-host-go="player">Open player settings</button>
@@ -497,8 +530,25 @@ function initializeHostDesk() {
         guide.querySelector('summary').focus();
     };
     $('host-soloist-jump').onclick=()=>{
-        select('setup');
+        const device=state.device;
+        playerSettingsSelection=device;
+        playerSettingsInitialized=true;
+        renderHostDesk(state,settingsDirty);
+        select('player');
         $('host-soloist-heading').focus();
+    };
+    controls.querySelectorAll('[data-player-section]').forEach(button=>{
+        button.onclick=()=>{
+            const target=$(button.dataset.playerSection);
+            const heading=target.querySelector('h4');
+            heading.tabIndex=-1;
+            heading.focus();
+            target.scrollIntoView({block:'start'});
+        };
+    });
+    $('host-soloist-settings-link').onclick=()=>{
+        select('application');
+        $('host-soloist-schedule-heading').focus();
     };
     window.showHostSection=select;
     $('save').setAttribute('aria-describedby','host-start-help');
@@ -526,7 +576,7 @@ function initializeHostDesk() {
         const scheduleDraft=scheduleAutosave.draft();
         $('host-soloist-hour').value=scheduleDraft?.hour??current.soloist_update_schedule?.hour??3;
         $('host-soloist-warn-days').value=scheduleDraft?.warn_days??current.soloist_update_schedule?.warn_days??14;
-        $('host-soloist-scheduled').checked=scheduleDraft?.enabled??!!current.soloist_update_schedule?.enabled;
+        scheduleAutosave.sync();
         const health=current.handoff||{}, running=!!current.enabled;
         $('host-state').textContent=health.status|| (running?'Running':'Stopped');
         const warning=health.status==='Needs attention'||!!current.error||!!health.stale;
@@ -583,6 +633,7 @@ function initializeHostDesk() {
         waitingLimitEditor.sync();
         renderPlayerCopy(current, selected);
         renderShortcutLinks(current, selected);
+        renderSoloist(current, selected);
         shuffleControl.checked=shuffleAutosave.draft()?.enabled??(current.player_background_shuffle?.[selected]!==false);
         shuffleAutosave.sync();
         const currentOverride=background.override||{};
@@ -2384,32 +2435,56 @@ function initializeHostDesk() {
     $('host-restore-background').onclick=()=>backgroundEditors.gathering.autosave.submit({...backgroundEditors.gathering.read(),uri:''});
     const soloistStatus=$('host-soloist-update-status');
     const soloistButtons=Array.from(controls.querySelectorAll('[data-soloist-action]'));
+    const soloistBusy=new Set(), soloistMessages=new Map();
+    const soloistOptIn=$('host-soloist-scheduled');
+    const soloistOptInAutosave=bindSettingsAutosave($('host-soloist-opt-in'),{
+        status:$('host-soloist-opt-in-status'),scope:selectedDevice,
+        read:()=>({action:'opt-in',device:selectedDevice(),enabled:soloistOptIn.checked}),
+        apply:value=>api('/api/host/soloist-update',value)
+    });
+    function renderSoloist(current, device){
+        const linked=!!localSettingsFor(device,current)?.enabled;
+        $('host-soloist-card').hidden=!linked;
+        controls.querySelector('[data-player-section="host-soloist-card"]').hidden=!linked;
+        $('host-soloist-player').textContent=settingsOption()?.dataset.name||'';
+        soloistStatus.textContent=soloistMessages.get(device)||current.soloist_schedule_messages?.[device]||'';
+        soloistButtons.forEach(button=>{button.disabled=!linked||soloistBusy.has(device);});
+        soloistOptIn.checked=soloistOptInAutosave.draft()?.enabled??!!current.soloist_update_schedule?.players?.[device];
+        soloistOptInAutosave.sync();
+    }
     for(const button of soloistButtons)button.onclick=async()=>{
-        const action=button.dataset.soloistAction;
-        if(action==='apply'&&!confirm('Apply the staged build and restart Soloist? The session must be stopped and audio idle.'))return;
-        soloistButtons.forEach(button=>{button.disabled=true;});
-        soloistStatus.textContent='Working on the linked Unicorn Player…';
+        const device=selectedDevice(), action=button.dataset.soloistAction;
+        if(!device||soloistBusy.has(device))return;
+        const name=settingsOption()?.dataset.name||'this player';
+        if(action==='apply'&&!confirm('Apply the staged build and restart Soloist on '+name+'?'))return;
+        soloistBusy.add(device);
+        soloistMessages.set(device,'Working on '+name+'…');
+        renderSoloist(state,device);
         try{
-            let result=await api('/api/host/soloist-update',{action});
+            let result=await api('/api/host/soloist-update',{action,device});
             while(result.pending){
                 await new Promise(resolve=>setTimeout(resolve,1500));
-                result=await api('/api/host/soloist-update',{action:'job'});
+                result=await api('/api/host/soloist-update',{action:'job',device});
             }
             if(result.error)throw Error(result.error);
             const date=value=>new Date(value*1000).toLocaleDateString();
-            soloistStatus.textContent=[
-                'Installed '+result.installed.version+' · built '+date(result.installed.built_at)+' · expires '+date(result.installed.expires_at),
+            soloistMessages.set(device,[
+                result.installed?'Installed '+result.installed.version+' · built '+date(result.installed.built_at)+' · expires '+date(result.installed.expires_at):'',
                 result.expiry_warning?'Expiry is approaching.':'',
                 result.staged?'Staged '+result.staged.version:'',
                 result.checked_at?'Last checked '+date(result.checked_at):'',
                 result.message,result.schedule_message,
                 result.discovery_confirmed===true?'Player rediscovered.':result.discovery_confirmed===false?'Player discovery unconfirmed; refresh players.':''
-            ].filter(Boolean).join(' · ');
-        }catch(error){soloistStatus.textContent=error.message;}
-        finally{soloistButtons.forEach(button=>{button.disabled=false;});}
+            ].filter(Boolean).join(' · '));
+        }catch(error){soloistMessages.set(device,error.message);}
+        finally{
+            soloistBusy.delete(device);
+            renderSoloist(state,selectedDevice());
+        }
     };
     const scheduleAutosave=bindSettingsAutosave($('host-soloist-schedule'),{
-        status:soloistStatus,read:()=>({action:'schedule',hour:$('host-soloist-hour').valueAsNumber,warn_days:$('host-soloist-warn-days').valueAsNumber,enabled:$('host-soloist-scheduled').checked}),
+        status:$('host-soloist-schedule-status'),
+        read:()=>({action:'schedule',hour:$('host-soloist-hour').valueAsNumber,warn_days:$('host-soloist-warn-days').valueAsNumber}),
         apply:value=>api('/api/host/soloist-update',value)
     });
     const spotifyLevel=$('host-spotify-volume');

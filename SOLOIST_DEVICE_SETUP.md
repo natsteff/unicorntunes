@@ -160,7 +160,9 @@ Spotify says Soloist builds expire after 90 days. Check the installed executable
 
 On a linked ARM64 Linux player, download the source for your deployed UnicornTunes release. As the audio user, run `bash deploy/update-local-agent.sh` and `bash deploy/enable-soloist-maintenance.sh`. The user timer checks weekly and stages a newer official ARM64 build within 30 days of expiry. Ensure the audio user’s services run independently of SSH login. To check staging immediately, run `systemctl --user start unicorntunes-soloist-stage.service`.
 
-In **Host desk → Setup & troubleshooting → Soloist updates**, select **Read update status** to see the build date, expiry and staged build. Enable scheduled application and choose the maintenance hour in the configured UnicornTunes timezone. The Docker worker checks within that hour while it is running. It applies only when handoff is stopped, requests are resolved, Spotify is idle and MPD reports stopped. A busy or unverifiable player defers the update. The host can also check, stage or apply manually.
+In **Host Desk → Player settings**, choose the linked player and open **Soloist updates**. Select **Read update status** to see the installed and staged builds. Check, stage, and apply all target the selected settings player.
+
+Enable **Apply staged updates when this player is idle** separately for each player. Set the shared hour and expiry warning under **UnicornTunes settings → Soloist maintenance schedule**. The Docker worker checks opted-in players during that hour using the configured timezone. A player with active playback or unavailable status is deferred. Another player can keep playing while an idle player is updated.
 
 When a session starts automatically or manually, UnicornTunes reads the linked player’s installed Soloist expiry in the background. **Warn before expiry (days)** defaults to 14. The Host Desk shows the expiry date when the build enters that window or has already expired. This warning threshold is independent of the staging window and maintenance hour.
 
