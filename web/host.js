@@ -108,7 +108,7 @@ function initializeHostDesk() {
     const recovery = controls.querySelector('.player-recovery');
     const shell = document.createElement('div');
     shell.innerHTML = `
-      <div class="host-help-links"><button id="host-help" type="button" class="secondary" aria-controls="host-start-guide">Help</button><p id="host-start-reminder" class="muted"></p><a class="secondary host-guest-link" href="/">Guest page</a></div>
+      <div class="host-help-links"><p id="host-start-reminder" class="muted"></p><a class="secondary host-guest-link" href="/">Guest page</a></div>
       <details id="host-start-guide" class="host-card"><summary>How to Start a Session</summary>
         <p><strong>Start automatically.</strong> With <strong>Start session on power-on</strong> enabled in Player settings, turn on the player and speakers. Garage has taken about a minute to start playing. Wait for <strong>Running</strong> before sending requests.</p>
         <p><strong>Start manually.</strong> If automatic start is off, refresh players, choose the room’s player, then select <strong>Start session</strong>. Check for Running and audible playback.</p>
@@ -412,7 +412,7 @@ function initializeHostDesk() {
         <div class="host-panel-heading"><h3>UnicornTunes settings</h3><p>Set the guest page wording and stats timezone.</p></div>
         <div id="host-app-settings-slot"></div>
         <section class="host-card">
-          <h4>Guest Wi-Fi QR code</h4>
+          <h4>Wi-Fi QR code</h4>
           <p class="muted">Anyone who can view the kiosk QR code can join this network. Clear the network name and save to disable it.</p>
           <form id="host-guest-wifi" class="host-settings-form">
             <div class="host-setting-fields">
@@ -423,6 +423,11 @@ function initializeHostDesk() {
             </div>
             <label for="host-wifi-password">Network password</label>
             <input id="host-wifi-password" type="password" autocomplete="new-password" maxlength="64" placeholder="Leave blank to keep the saved password">
+            <label for="host-wifi-popup-title">Popup title</label>
+            <input id="host-wifi-popup-title" type="text" maxlength="80">
+            <label for="host-wifi-popup-instructions">Popup instructions</label>
+            <textarea id="host-wifi-popup-instructions" maxlength="240" rows="2"></textarea>
+            <p class="muted">Leave either popup field blank to use its default wording.</p>
             <button type="submit" class="secondary">Save Wi-Fi settings</button>
             <p id="host-wifi-status" role="status"></p>
           </form>
@@ -489,7 +494,6 @@ function initializeHostDesk() {
     $('host-volume-slot').append(volume);$('host-loudness-slot').append(loudness);
     $('host-recovery-slot').append(recovery);$('host-spotify-slot').append(spotifyLink,saved.connection);
     $('local-player-panel').querySelector('summary').textContent='Local-file player connection';
-    $('host-playlist-tools').querySelector('summary').textContent='Playlists available to guests';
     recovery.querySelector('h3').textContent='Player health & recovery';
     recovery.querySelector('p').textContent='Check health if the player disappears or cannot be controlled. Restarting Soloist may interrupt audio and leaves request handoff stopped.';
     $('refreshdevices').textContent='Refresh players';$('stop').textContent='Stop handoff';
@@ -528,12 +532,14 @@ function initializeHostDesk() {
     });
     const tabs = Array.from(controls.querySelectorAll('[role="tab"]'));
     function select(name, focus=false) {
+        const openingMusic=name==='music'&&$('host-panel-music').hidden;
         for (const tab of tabs) {
             const selected=tab.id==='host-tab-'+name;
             tab.setAttribute('aria-selected',String(selected));tab.tabIndex=selected?0:-1;
             $(tab.getAttribute('aria-controls')).hidden=!selected;
             if(selected&&focus)tab.focus();
         }
+        if(openingMusic&&state.host)loadHostPlaylists(true);
     }
     tabs.forEach((tab,index)=>{
         tab.onclick=()=>select(tab.id.slice('host-tab-'.length));
@@ -550,11 +556,6 @@ function initializeHostDesk() {
     window.mountHostSections=()=>{
         if($('host-locations-panel'))$('host-locations-slot').append($('host-locations-panel'));
         if($('host-app-config'))$('host-app-settings-slot').append($('host-app-config'));
-    };
-    $('host-help').onclick=()=>{
-        const guide=$('host-start-guide');
-        guide.open=true;
-        guide.querySelector('summary').focus();
     };
     $('host-soloist-jump').onclick=()=>{
         const device=state.device;
@@ -741,7 +742,7 @@ function initializeHostDesk() {
         list.replaceChildren();
         for(const [id,profile] of Object.entries(profiles).sort((a,b)=>a[1].name.localeCompare(b[1].name))){
             gatheringChoice.add(new Option(profile.name,id));
-            const row=el('div',undefined,'buttons');
+            const row=el('div',undefined,'host-profile-row');
             const edit=el('button','Edit','secondary'), clone=el('button','Clone','secondary'), remove=el('button','Delete','secondary');
             edit.setAttribute('aria-label','Edit '+profile.name);
             clone.setAttribute('aria-label','Clone '+profile.name);
@@ -754,7 +755,9 @@ function initializeHostDesk() {
                 try{await api('/api/host/gathering-profile',{id,remove:true});await refresh();}
                 finally{remove.disabled=false;}
             });
-            row.append(el('strong',profile.name),edit,clone,remove);
+            const actions=el('div',undefined,'host-profile-actions');
+            actions.append(edit,clone,remove);
+            row.append(el('strong',profile.name),actions);
             list.append(row);
         }
         if(active)gatheringChoice.add(new Option('Continue current gathering','continue-current'));
@@ -2152,7 +2155,7 @@ function initializeHostDesk() {
         try{
             await api('/api/host/playlist-restriction',{enabled:checkbox.checked});
             await refresh();
-            if($('host-playlist-tools').open)await loadHostPlaylists(true);
+            if(!$('host-panel-music').hidden)await loadHostPlaylists(true);
             status.textContent='Playlist visibility saved.';
         }catch(error){checkbox.checked=state.restrict_playlists!==false;status.textContent=error.message;}
         finally{checkbox.disabled=false;}
@@ -2483,6 +2486,10 @@ function initializeHostDesk() {
         wifiKey=key;
         $('host-wifi-ssid').value=settings?.ssid||'';
         wifiSecurity.value=settings?.security||'WPA';
+        $('host-wifi-popup-title').value=settings?.popup_title||'';
+        $('host-wifi-popup-title').placeholder='Join the Wi-Fi network';
+        $('host-wifi-popup-instructions').value=settings?.popup_instructions||'';
+        $('host-wifi-popup-instructions').placeholder='Scan this code with your phone’s camera to join the network used by UnicornTunes.';
         wifiPassword.value='';
         wifiPassword.disabled=wifiSecurity.value==='nopass';
     }
@@ -2493,7 +2500,8 @@ function initializeHostDesk() {
         const status=$('host-wifi-status');
         save.disabled=true;
         try{
-            await api('/api/host/guest-wifi',{ssid:$('host-wifi-ssid').value,security:wifiSecurity.value,password:wifiPassword.value});
+            await api('/api/host/guest-wifi',{ssid:$('host-wifi-ssid').value,security:wifiSecurity.value,password:wifiPassword.value,
+                popup_title:$('host-wifi-popup-title').value,popup_instructions:$('host-wifi-popup-instructions').value});
             wifiPassword.value='';
             await refresh();
             status.textContent='Wi-Fi settings saved.';

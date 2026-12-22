@@ -6,7 +6,7 @@ const notice = byId('notice');
 const results = byId('results');
 const more = byId('more');
 let state, connected = false, playbackBusy = false, stateGeneration = 0;
-let searchGeneration = 0, searchParams, trackActionBusy = false;
+let searchGeneration = 0, searchParams, trackActionBusy = false, pageStart = 0;
 
 async function api(path, body) {
     const options = {signal: AbortSignal.timeout(15000)};
@@ -152,7 +152,7 @@ function actionButton(label, callback) {
     return button;
 }
 
-async function search(append = false) {
+async function search(append = false, continuePage = false) {
     if (!state?.host || !searchParams) return;
     const generation = ++searchGeneration;
     const params = new URLSearchParams(searchParams);
@@ -162,16 +162,23 @@ async function search(append = false) {
     try {
         const data = await api('/api/search?' + params);
         if (generation !== searchGeneration) return;
+        if (continuePage) {
+            for (const row of Array.from(results.children).slice(pageStart)) row.remove();
+        } else {
+            pageStart = results.children.length;
+        }
         for (const artist of data.artists || []) {
             const row = document.createElement('li');
             row.append(actionButton(artist.name, () => {
                 searchParams.set('artist_id', artist.id);
+                searchParams.set('artist_name', artist.name);
+                searchParams.set('limit', '20');
                 searchParams.set('offset', '0');
                 search();
             }));
             results.append(row);
         }
-        for (const song of data.items || []) {
+        function appendSong(song) {
             const row = document.createElement('li');
             const description = document.createElement('span');
             description.textContent = [song.name, song.artists].filter(Boolean).join(' · ');
@@ -186,13 +193,27 @@ async function search(append = false) {
             row.append(description, actions);
             results.append(row);
         }
+        function appendHeading(title) {
+            const row = document.createElement('li');
+            const heading = document.createElement('h2');
+            heading.textContent = title;
+            row.append(heading);
+            results.append(row);
+        }
+        if (data.top_matches?.length) {
+            appendHeading('Top matches');
+            data.top_matches.forEach(appendSong);
+            appendHeading('All tracks');
+        }
+        (data.items || []).forEach(appendSong);
         notice.textContent = data.warning || (results.children.length ? '' : 'No matches found.');
         if (data.more) {
             const next = Number(params.get('offset')) + (data.artist_page_size || Number(params.get('limit')));
             more.hidden = false;
+            more.textContent = data.continue_page ? 'Load more tracks' : 'More results';
             more.onclick = () => {
-                searchParams.set('offset', String(next));
-                search(true);
+                if (!data.continue_page) searchParams.set('offset', String(next));
+                search(true, Boolean(data.continue_page));
             };
         }
         render();

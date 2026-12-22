@@ -23,3 +23,4 @@ select { min-height: 38px; }
 #results li { border-bottom: 1px solid #454545; padding: 10px 0; overflow-wrap: anywhere; }
 #results .actions { margin-top: 5px; }
 .primary { background: #a6201a; border-color: #db625b; }
+#results h2 { margin: 0; font-size: 15px; }

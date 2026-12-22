@@ -61,7 +61,14 @@ class WebTests(unittest.TestCase):
         self.assertTrue(self.app.room_state(guest)['guest_wifi_available'])
         self.assertEqual(self.app.room_state(guest)['guest_wifi_settings'], {})
         self.assertEqual(self.app.room_state(host)['guest_wifi_settings'],
-                         {'ssid':'Guest;Network','security':'WPA'})
+                         {'ssid':'Guest;Network','security':'WPA','popup_title':'','popup_instructions':''})
+        self.assertEqual(self.app.room_state(guest)['guest_wifi_popup']['title'], 'Join the Wi-Fi network')
+        self.app.action(host, route, dict(fields, password='', popup_title='Join the Lounge network',
+                                          popup_instructions='Scan to connect.'))
+        self.assertEqual(self.app.room_state(guest)['guest_wifi_popup'],
+                         {'title':'Join the Lounge network','instructions':'Scan to connect.'})
+        self.app.action(host, route, dict(fields, password='', popup_title=' ', popup_instructions=''))
+        self.assertEqual(self.app.room_state(guest)['guest_wifi_popup']['title'], 'Join the Wi-Fi network')
         self.app.action(host, route, dict(fields, password=''))
         self.assertEqual(self.app.meta('guest_wifi')['password'], fields['password'])
         self.app.action(host, route, dict(fields, security='nopass', password=''))

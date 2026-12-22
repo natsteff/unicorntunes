@@ -428,15 +428,15 @@ $('show-qr').onclick=()=>{
 $('show-wifi-qr').onclick=()=>{
     const generation=++shareGeneration;
     const status=$('share-status'), result=$('share-result'), code=$('qrcode');
-    $('share-title').textContent='Join guest Wi-Fi';
-    $('share-description').textContent='Scan with your phone’s camera to join the network.';
+    $('share-title').textContent=state.guest_wifi_popup?.title||'Join the Wi-Fi network';
+    $('share-description').textContent=state.guest_wifi_popup?.instructions||'Scan this code with your phone’s camera to join the network used by UnicornTunes.';
     $('share-destinations').hidden=true;
     $('share-url').hidden=true;
     $('share-network-hint').hidden=true;
     result.hidden=true;
     status.textContent='Loading QR code…';
     status.hidden=false;
-    code.alt='QR code to join the guest Wi-Fi network';
+    code.alt='QR code to join the Wi-Fi network used by UnicornTunes';
     code.onload=()=>{
         if(generation!==shareGeneration||!$('share-dialog').open)return;
         result.hidden=false;

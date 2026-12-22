@@ -1244,11 +1244,13 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures,
                     any(ord(char) < 32 or ord(char) == 127 for char in ssid)
                     or security not in ('WPA', 'nopass') or not isinstance(password, str)):
                 raise f.Failure('Enter a network name of up to 32 bytes and choose a security type.')
-            if not ssid:
-                self.set_meta('guest_wifi', {})
-                return {'ok':True}
-            if security == 'WPA':
-                saved = self.meta('guest_wifi', {})
+            saved = self.meta('guest_wifi', {})
+            title = body.get('popup_title', saved.get('popup_title', ''))
+            instructions = body.get('popup_instructions', saved.get('popup_instructions', ''))
+            if (not isinstance(title, str) or len(title) > 80 or
+                    not isinstance(instructions, str) or len(instructions) > 240):
+                raise f.Failure('Use up to 80 characters for the title and 240 for the instructions.')
+            if ssid and security == 'WPA':
                 if not password and saved.get('ssid') == ssid and saved.get('security') == security:
                     password = saved.get('password', '')
                 if not (8 <= len(password) <= 63 and all(32 <= ord(char) < 127 for char in password)
@@ -1256,7 +1258,8 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures,
                     raise f.Failure('Enter a WPA passphrase of 8–63 printable ASCII characters or a 64-digit hex key.')
             else:
                 password = ''
-            self.set_meta('guest_wifi', {'ssid':ssid,'security':security,'password':password})
+            self.set_meta('guest_wifi', {'ssid':ssid,'security':security,'password':password,
+                                         'popup_title':title.strip(),'popup_instructions':instructions.strip()})
             return {'ok':True}
         if route == '/api/host/diagnostics':
             return self.diagnostic_report()
@@ -1555,7 +1558,7 @@ def handler(app):
                         if parsed.path == '/api/share/wifi.png':
                             from guest_flyer import wifi_qr
                             network = app.meta('guest_wifi', {})
-                            if not network:
+                            if not network.get('ssid'):
                                 raise LookupError('Guest Wi-Fi QR is not configured.')
                             app.limit(('share-wifi-qr', self.client_address[0]), 60)
                             png = BytesIO()

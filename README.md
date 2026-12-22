@@ -86,7 +86,7 @@ Waiting requests take priority over background music. Once the last request ends
 
 ### Kiosk QR codes
 
-The guest kiosk header has **Request from your phone** for the guest page. To add **Wi-Fi QR Code**, configure the guest network under **UnicornTunes settings → Guest Wi-Fi QR code**. Visitors who can see the code can join the configured network.
+The guest kiosk header has **Request from your phone** for the guest page. To add **Wi-Fi QR Code**, configure the guest network under **UnicornTunes settings → Wi-Fi QR code**. You can customize the popup title and instructions there. Visitors who can see the code can join the configured network.
 
 ### ShopDesk mini player
 

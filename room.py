@@ -783,8 +783,13 @@ class RoomFeatures(RequestHistory):
         expiry_warning = expires if type(expires) in (float, int) and 0 < expires <= time.time() + warn_days * 86400 else None
         wifi = self.meta('guest_wifi', {})
         return {'welcome_headline': welcome,
-                'guest_wifi_available': bool(wifi),
-                'guest_wifi_settings': {key:wifi[key] for key in ('ssid','security') if key in wifi} if host else {},
+                'guest_wifi_available': bool(wifi.get('ssid')),
+                'guest_wifi_popup': {
+                    'title': wifi.get('popup_title') or 'Join the Wi-Fi network',
+                    'instructions': wifi.get('popup_instructions') or
+                        'Scan this code with your phone’s camera to join the network used by UnicornTunes.',
+                },
+                'guest_wifi_settings': {key:wifi[key] for key in ('ssid','security','popup_title','popup_instructions') if key in wifi} if host else {},
                 'soloist_recovery': self.soloist_recovery_status() if host else {},
                 'player_auto_start': self.meta('player_auto_start', {}) if host else {},
                 'player_names': dict(player_names, **aliases) if host else {},
