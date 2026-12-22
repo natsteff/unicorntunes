@@ -442,6 +442,37 @@ class LocalPlayerTests(unittest.TestCase):
                         {'action':'schedule','enabled':False,'hour':3,'warn_days':7})
         self.assertIsNone(self.app.room_state(self.sid)['soloist_expiry_warning'])
 
+    def test_soloist_recovery_retries_once_and_verifies_same_device(self):
+        self.app.device = 'garage'
+        self.app.local_config.update(enabled=True, device='garage')
+        provider = self.app.local
+        provider.call = Mock(return_value={'restarted':True})
+        boot_id = 'a'*36
+        self.app.soloist_recovery_boots['garage'] = (provider, {'boot_id':boot_id,'uptime':90})
+        listing = {'devices':[{'id':'other'}]}
+        self.app.api.api.call.side_effect = lambda path, *args: listing if path.endswith('/devices') else {}
+        with patch.object(self.app, 'linked_player_recently_reachable', return_value=True), \
+                patch('local_player.threading.Thread', side_effect=lambda target, daemon:Mock(start=target)), \
+                patch('local_player.time.monotonic', return_value=100) as clock:
+            self.app.check_soloist_recovery()
+            provider.call.assert_not_called()
+            clock.return_value = 125
+            self.app.check_soloist_recovery()
+            provider.call.assert_called_once_with('soloist_recover', boot_id=boot_id)
+            clock.return_value = 150
+            self.app.check_soloist_recovery()
+            self.assertEqual(self.app.soloist_recovery_status()['garage'], 'verifying')
+            clock.return_value = 225
+            self.app.check_soloist_recovery()
+            provider.call.assert_called_once()
+            self.assertEqual(self.app.soloist_recovery_status()['garage'], 'missing')
+            listing['devices'].append({'id':'garage'})
+            clock.return_value = 250
+            self.app.check_soloist_recovery()
+        self.assertEqual(self.app.soloist_recovery_status()['garage'], 'available')
+        self.assertFalse(self.app.enabled)
+        self.assertEqual(self.app.device, 'garage')
+
     def test_soloist_schedule_updates_idle_settings_player_while_other_player_plays(self):
         from datetime import datetime
         from zoneinfo import ZoneInfo

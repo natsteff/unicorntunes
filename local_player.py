@@ -128,7 +128,7 @@ class RemoteMPD:
         command=self.ssh_command('local-player.key', 'unicorntunes-mpd', reuse=True)
         try:
             payload=(json.dumps(dict(action=action,**args))+'\n').encode()
-            result=subprocess.run(command,input=payload+(audio or b''),capture_output=True,timeout=90 if action=='playback_helper_update' else 125 if action.startswith('soloist_update_') else 45 if action in ('picture','soloist_restart','soloist_status','output_volume_status','output_volume_set') else 12)
+            result=subprocess.run(command,input=payload+(audio or b''),capture_output=True,timeout=90 if action in ('playback_helper_update','soloist_recover') else 125 if action.startswith('soloist_update_') else 45 if action in ('picture','soloist_restart','soloist_status','output_volume_status','output_volume_set') else 12)
             if len(result.stdout)>24_000_000:raise f.Failure('Local library response is too large.')
             if not result.stdout.strip():raise f.Failure('Local-player SSH connection failed. Check its address, dedicated key and pinned host key.')
             payload=json.loads(result.stdout)
@@ -173,6 +173,10 @@ class LocalPlayback:
         self.boot_probe_devices = {}
         self.spotify_volume_restore = {}
         self.linked_reachability = {}
+        self.soloist_recovery_boots = {}
+        self.soloist_recovery_entries = {}
+        self.soloist_recovery_job = None
+        self.soloist_recovery_due = 0
         self.artist_catalog_cache = {}
         self.library_preview_job = None
         self.library_verification_jobs = {}
@@ -976,6 +980,8 @@ class LocalPlayback:
             self.set_meta('boot_start_status', statuses)
 
     def handle_player_boot(self, device, snapshot):
+        if self.soloist_recovery_running(device):
+            return
         boot_id, uptime = snapshot.get('boot_id'), snapshot.get('uptime')
         if not isinstance(boot_id, str) or not re.fullmatch(r'[a-f0-9-]{36}', boot_id) or type(uptime) not in (int,float) or not uptime >= 0:
             return
@@ -1109,6 +1115,8 @@ class LocalPlayback:
                     snapshot = probe['result']
                     if snapshot.get('boot_id') and not self.meta('boot_start_status', {}).get(probe['device'], {}).get('boot_id'):
                         self.update_boot_status(probe['device'], '', 'Playback helper is ready for power-on start.')
+                    if snapshot.get('boot_id'):
+                        self.soloist_recovery_boots[probe['device']] = (probe['connection'], snapshot)
                     self.handle_player_boot(probe['device'], snapshot)
             probe = None
         due = time.monotonic()
@@ -1148,6 +1156,107 @@ class LocalPlayback:
     def linked_player_recently_reachable(self, device):
         provider, checked = self.linked_reachability.get(device, (None, 0))
         return provider is not None and provider is self.linked_player(device) and time.monotonic() - checked < 45
+
+    def soloist_recovery_status(self):
+        return {device:entry.get('status', '') for device, entry in self.soloist_recovery_entries.items()
+                if entry.get('connection') is self.linked_player(device)}
+
+    def set_soloist_recovery_status(self, device, entry, status):
+        if entry.get('status') != status:
+            entry['status'] = status
+            self.diagnostics.emit('soloist.recovery', device=self.diagnostics.opaque(device), status=status)
+
+    def check_soloist_recovery(self):
+        now = time.monotonic()
+        job = self.soloist_recovery_job
+        if job:
+            if 'result' not in job:
+                return
+            self.soloist_recovery_job = None
+            device, entry, result = job['device'], job['entry'], job['result']
+            if entry['connection'] is self.linked_player(device):
+                status = result.get('deferred') or ('verifying' if result.get('restarted') else
+                                                   'helper' if result.get('unsupported') else 'failed')
+                entry['next_retry'] = now + 60
+                self.set_soloist_recovery_status(device, entry, status)
+                if result.get('deferred'):
+                    attempts = self.meta('soloist_recovery_attempts', {})
+                    if attempts.get(device) == entry['boot_id']:
+                        attempts.pop(device)
+                        self.set_meta('soloist_recovery_attempts', attempts)
+        if now < self.soloist_recovery_due:
+            return
+        self.soloist_recovery_due = now + 25
+        reachable = [(device, connection, snapshot)
+                     for device, (connection, snapshot) in self.soloist_recovery_boots.items()
+                     if self.linked_player_recently_reachable(device) and connection is self.linked_player(device)
+                     and snapshot.get('uptime', 0) >= 45]
+        if not reachable:
+            return
+        try:
+            listing = self.api.call('/me/player/devices').get('devices')
+            if not isinstance(listing, list):
+                return
+        except f.Failure:
+            return
+        listed = {item.get('id') for item in listing if not item.get('is_restricted')}
+        attempts = self.meta('soloist_recovery_attempts', {})
+        for device, connection, snapshot in reachable:
+            entry = self.soloist_recovery_entries.get(device)
+            boot_id = snapshot['boot_id']
+            if device in listed:
+                if entry and entry.get('status') != 'available':
+                    self.set_soloist_recovery_status(device, entry, 'available')
+                    entry.pop('missing_since', None)
+                continue
+            if not entry or entry['connection'] is not connection or entry['boot_id'] != boot_id:
+                entry = {'connection':connection, 'boot_id':boot_id}
+                self.soloist_recovery_entries[device] = entry
+            if 'missing_since' not in entry:
+                entry['missing_since'] = now
+                self.set_soloist_recovery_status(device, entry, 'waiting')
+                continue
+            if entry.get('status') == 'verifying':
+                if now >= entry.get('next_retry', 0):
+                    self.set_soloist_recovery_status(device, entry, 'missing')
+                continue
+            if attempts.get(device) == boot_id:
+                if entry.get('status') == 'waiting':
+                    self.set_soloist_recovery_status(device, entry, 'missing')
+                continue
+            if now - entry['missing_since'] < 20 or now < entry.get('next_retry', 0):
+                continue
+            shutdown = self.meta('shutdown_progress', {}).get(device, {})
+            if (shutdown.get('phase') in ('waiting','offline') or
+                    self.soloist_maintenance_jobs.get(device, {}).get('pending')):
+                continue
+            try:
+                self.soloist_apply_idle(device)
+            except f.Failure:
+                self.set_soloist_recovery_status(device, entry, 'busy')
+                continue
+            attempts[device] = boot_id
+            self.set_meta('soloist_recovery_attempts', attempts)
+            self.set_soloist_recovery_status(device, entry, 'checking')
+            self.queue_soloist_recovery(device, entry)
+            break
+
+    def queue_soloist_recovery(self, device, entry):
+        job = {'device':device, 'entry':entry}
+        self.soloist_recovery_job = job
+
+        def recover():
+            try:
+                job['result'] = entry['connection'].call('soloist_recover', boot_id=entry['boot_id'])
+            except f.Failure as error:
+                job['result'] = {'unsupported':'Unknown action' in str(error)}
+            except Exception:
+                job['result'] = {}
+
+        threading.Thread(target=recover, daemon=True).start()
+
+    def soloist_recovery_running(self, device):
+        return bool(self.soloist_recovery_job and self.soloist_recovery_job['device'] == device)
 
     def end_session_device(self):
         return (self.startup_pending or {}).get('device') or self.device
@@ -1357,7 +1466,8 @@ class LocalPlayback:
         return provider
 
     def soloist_apply_idle(self, device):
-        if (self.startup_pending or self.timeline_media_active() or self.library_writes_running(device)
+        if (self.soloist_recovery_running(device) or self.startup_pending or self.timeline_media_active()
+                or self.library_writes_running(device)
                 or (device == self.device and (self.enabled or self.local_active or self.db.execute(
                     "SELECT 1 FROM songs WHERE state IN ('sending','accepted','queued','uncertain','playing')"
                 ).fetchone()))):
@@ -1646,6 +1756,8 @@ class LocalPlayback:
             result['spotify_device_active']=bool(selected and selected.get('is_active'))
             return result
         if route=='/api/host/player-restart':
+            if self.soloist_recovery_running(self.device):
+                raise f.Failure('Automatic Soloist recovery is already running.')
             if body.get('device') and body['device'] != self.device:
                 raise f.Failure('Restart is available for the current session player.')
             if not self.local_bound():raise f.Failure('Select the Spotify device linked to this playback-device connection.')

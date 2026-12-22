@@ -107,7 +107,7 @@ OUTPUT_ACTIONS = ('output_volume_status', 'output_volume_set')
 ANNOUNCEMENT_ACTIONS = ('announcement_stage', 'announcement_ready', 'announcement_play',
                         'announcement_status', 'announcement_stop', 'announcement_cleanup')
 ANNOUNCEMENT_LIMIT = 2 * 1024 * 1024
-AGENT_VERSION = 14
+AGENT_VERSION = 15
 
 
 def announcement(mpd, request, stream):
@@ -272,6 +272,9 @@ def execute(mpd,request,stream=None):
         if type(volume) is not int or not 0 <= volume <= 100:
             raise ValueError('Output level must be a whole number from 0 to 100.')
         return output_volume(volume, request.get('sink'))
+    if action == 'soloist_recover':
+        from player_health import recover_soloist
+        return recover_soloist(mpd, request.get('boot_id'))
     if action not in ('library','status','play','pause','resume','stop','scan','picture','volume','loudness_status','loudness_start','loudness_cancel','loudness_check','soloist_status','soloist_restart'):raise ValueError('Unknown action')
     if action in ('soloist_status','soloist_restart'):
         import player_health

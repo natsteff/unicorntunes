@@ -1,4 +1,14 @@
 /* Host-only navigation. Existing controls and handlers are retained when regrouped. */
+function diagnosticFilename(generatedAt, timeZone) {
+    const timestamp = new Date(generatedAt || Date.now());
+    const parts = new Intl.DateTimeFormat('en-CA', {
+        timeZone, year:'numeric', month:'2-digit', day:'2-digit',
+        hour:'2-digit', minute:'2-digit', second:'2-digit', hourCycle:'h23'
+    }).formatToParts(timestamp);
+    const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+    return `unicorntunes-diagnostics-${values.year}-${values.month}-${values.day}_${values.hour}-${values.minute}-${values.second}.json`;
+}
+
 const pendingSettingsSaves = new Set();
 function bindSettingsAutosave(form, {status, scope=()=>'', read, apply, delay=650, controls, renderDraft, saved, rollback=false}){
     const drafts=new Map();
@@ -401,6 +411,23 @@ function initializeHostDesk() {
       <section id="host-panel-application" class="host-panel" role="tabpanel" aria-labelledby="host-tab-application" tabindex="0" hidden>
         <div class="host-panel-heading"><h3>UnicornTunes settings</h3><p>Set the guest page wording and stats timezone.</p></div>
         <div id="host-app-settings-slot"></div>
+        <section class="host-card">
+          <h4>Guest Wi-Fi QR code</h4>
+          <p class="muted">Anyone who can view the kiosk QR code can join this network. Clear the network name and save to disable it.</p>
+          <form id="host-guest-wifi" class="host-settings-form">
+            <div class="host-setting-fields">
+              <label for="host-wifi-ssid">Network name (SSID)<input id="host-wifi-ssid" type="text" maxlength="32"></label>
+              <label for="host-wifi-security">Security
+                <select id="host-wifi-security"><option value="WPA">WPA/WPA2 personal</option><option value="nopass">Open (no password)</option></select>
+              </label>
+            </div>
+            <label for="host-wifi-password">Network password</label>
+            <input id="host-wifi-password" type="password" autocomplete="new-password" maxlength="64" placeholder="Leave blank to keep the saved password">
+            <button type="submit" class="secondary">Save Wi-Fi settings</button>
+            <p id="host-wifi-status" role="status"></p>
+          </form>
+        </section>
+
         <div class="host-card"><h4>Spotify playlist visibility</h4>
           <label class="host-inline-toggle"><input type="checkbox" id="host-restrict-playlists"> Only show owned and collaborative Spotify playlists</label>
           <p class="muted">Followed-only playlists can have track-access errors or unreliable shuffle and background playback. Existing selections are retained.</p>
@@ -577,6 +604,7 @@ function initializeHostDesk() {
         $('host-soloist-hour').value=scheduleDraft?.hour??current.soloist_update_schedule?.hour??3;
         $('host-soloist-warn-days').value=scheduleDraft?.warn_days??current.soloist_update_schedule?.warn_days??14;
         scheduleAutosave.sync();
+        renderGuestWifi(current.guest_wifi_settings);
         const health=current.handoff||{}, running=!!current.enabled;
         $('host-state').textContent=health.status|| (running?'Running':'Stopped');
         const warning=health.status==='Needs attention'||!!current.error||!!health.stale;
@@ -669,15 +697,27 @@ function initializeHostDesk() {
         $('save').hidden=running&&!dirty&&!moving&&!startingGathering&&!startingEveryday;
         $('host-pending').hidden=!dirty;
         $('host-pending').textContent='Changes not yet applied. '+(running?'Moving or restarting can affect playback.':'Start the session to apply them.');
-        $('host-start-help').textContent=playbackUnavailable?(browseOption?.dataset.availability==='spotify_missing'?
+        const recoveryMessage={
+            waiting:'Waiting to confirm the player is missing from Spotify.',
+            checking:'Checking the player’s clock and audio before retrying Soloist.',
+            clock:'Waiting for the player’s clock to synchronize before retrying Soloist.',
+            busy:'Soloist recovery will wait until playback is idle.',
+            local_audio:'Soloist recovery is waiting for local playback to stop.',
+            audio_output:'Soloist recovery is waiting until the output is idle and can be verified.',
+            verifying:'Soloist restarted. Checking whether the same player returns to Spotify.',
+            missing:'The player is still missing after recovery. Check Soloist login or pairing.',
+            failed:'The Soloist recovery attempt failed. Check playback-device health.',
+            helper:'Update this player’s playback helper to enable automatic recovery.'
+        }[current.soloist_recovery?.[playbackDevice]];
+        $('host-start-help').textContent=playbackUnavailable?(recoveryMessage||(browseOption?.dataset.availability==='spotify_missing'?
             'The player is reachable but missing from Spotify. Check its Soloist login and clock sync, then refresh players.':
-            'This player is unavailable. Power it on and refresh players to start playback.'):startingGathering?'Start the selected gathering and reset Tonight stats and protected turns.':startingEveryday?'Use everyday rules and keep waiting requests.':running?(moving?'Move playback and future requests to the selected player.':'Session running. Choose another player above to move the session.'):'Activate the selected player and enable automatic requests. Shuffle and repeat are turned off.';
+            'This player is unavailable. Power it on and refresh players to start playback.')):startingGathering?'Start the selected gathering and reset Tonight stats and protected turns.':startingEveryday?'Use everyday rules and keep waiting requests.':running?(moving?'Move playback and future requests to the selected player.':'Session running. Choose another player above to move the session.'):'Activate the selected player and enable automatic requests. Shuffle and repeat are turned off.';
     };
     let accountTimer, accountLoading=false, accountLoaded=false;
     function showAccount(value){const label=value.status==='verified'?value.display_name:value.status==='not_connected'?'Not connected':'Unable to verify';$('host-account-summary').textContent='Spotify account: '+label;$('host-playback-account').textContent=value.status==='verified'?value.display_name:'';$('host-account-details').textContent=label+(value.verified_at?' · Verified '+new Date(value.verified_at*1000).toLocaleString():'');}
     async function checkAccount(){if(location.pathname!=='/host'){accountLoaded=false;return;}if(accountLoading)return;accountLoading=true;accountLoaded=true;clearTimeout(accountTimer);$('host-account-refresh').disabled=true;try{const value=await api('/api/host/account',{});if(window.hostDeskState?.host)showAccount(value);}catch(error){showAccount({status:'unavailable'});}finally{accountLoading=false;$('host-account-refresh').disabled=false;if(window.hostDeskState?.host)accountTimer=setTimeout(checkAccount,300000);}}
     $('host-account-refresh').onclick=checkAccount;
-    $('host-diagnostics-download').onclick=async()=>{const b=$('host-diagnostics-download');b.disabled=true;try{const report=await api('/api/host/diagnostics',{});const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='unicorntunes-diagnostics.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);$('host-diagnostics-status').textContent='Report downloaded. It contains recent diagnostic events; review before sharing.';}catch(error){$('host-diagnostics-status').textContent='Unable to download diagnostics. Sign in and try again.';}finally{b.disabled=false;}};
+    $('host-diagnostics-download').onclick=async()=>{const b=$('host-diagnostics-download');b.disabled=true;try{const report=await api('/api/host/diagnostics',{});const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=diagnosticFilename(report.generated_at,state.room?.timezone);a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);$('host-diagnostics-status').textContent='Report downloaded. It contains recent diagnostic events; review before sharing.';}catch(error){$('host-diagnostics-status').textContent='Unable to download diagnostics. Sign in and try again.';}finally{b.disabled=false;}};
     const gatheringChoice=$('host-gathering-choice');
     const profileEditor=$('host-profile-editor');
     let profilesShown='', profileId='', profileCloneSource='', profileBackgroundName='', readProfileRules, readProfileVisibility, readProfileTimeline, profileOpenControl;
@@ -2433,6 +2473,33 @@ function initializeHostDesk() {
         };
     });
     $('host-restore-background').onclick=()=>backgroundEditors.gathering.autosave.submit({...backgroundEditors.gathering.read(),uri:''});
+    const wifiForm=$('host-guest-wifi');
+    const wifiPassword=$('host-wifi-password');
+    const wifiSecurity=$('host-wifi-security');
+    let wifiKey;
+    function renderGuestWifi(settings){
+        const key=JSON.stringify(settings||{});
+        if(wifiKey===key)return;
+        wifiKey=key;
+        $('host-wifi-ssid').value=settings?.ssid||'';
+        wifiSecurity.value=settings?.security||'WPA';
+        wifiPassword.value='';
+        wifiPassword.disabled=wifiSecurity.value==='nopass';
+    }
+    wifiSecurity.onchange=()=>{wifiPassword.disabled=wifiSecurity.value==='nopass';};
+    wifiForm.onsubmit=async event=>{
+        event.preventDefault();
+        const save=wifiForm.querySelector('button');
+        const status=$('host-wifi-status');
+        save.disabled=true;
+        try{
+            await api('/api/host/guest-wifi',{ssid:$('host-wifi-ssid').value,security:wifiSecurity.value,password:wifiPassword.value});
+            wifiPassword.value='';
+            await refresh();
+            status.textContent='Wi-Fi settings saved.';
+        }catch(error){status.textContent=error.message;}
+        finally{save.disabled=false;}
+    };
     const soloistStatus=$('host-soloist-update-status');
     const soloistButtons=Array.from(controls.querySelectorAll('[data-soloist-action]'));
     const soloistBusy=new Set(), soloistMessages=new Map();

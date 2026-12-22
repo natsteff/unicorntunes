@@ -50,6 +50,25 @@ class WebTests(unittest.TestCase):
         self.app.db.close()
         self.temp.cleanup()
 
+    def test_guest_wifi_settings_are_host_only_and_password_is_write_only(self):
+        guest, host = self.sessions[:2]
+        self.app.sessions[host]['host'] = True
+        route = '/api/host/guest-wifi'
+        fields = {'ssid':'Guest;Network', 'security':'WPA', 'password':'test;password'}
+        with self.assertRaises(PermissionError):
+            self.app.action(guest, route, fields)
+        self.app.action(host, route, fields)
+        self.assertTrue(self.app.room_state(guest)['guest_wifi_available'])
+        self.assertEqual(self.app.room_state(guest)['guest_wifi_settings'], {})
+        self.assertEqual(self.app.room_state(host)['guest_wifi_settings'],
+                         {'ssid':'Guest;Network','security':'WPA'})
+        self.app.action(host, route, dict(fields, password=''))
+        self.assertEqual(self.app.meta('guest_wifi')['password'], fields['password'])
+        self.app.action(host, route, dict(fields, security='nopass', password=''))
+        self.assertEqual(self.app.meta('guest_wifi')['password'], '')
+        self.app.action(host, route, dict(fields, ssid=''))
+        self.assertFalse(self.app.room_state(guest)['guest_wifi_available'])
+
     def test_shopdesk_play_now_preserves_other_requests_and_requires_host(self):
         guest, host = self.sessions[:2]
         self.app.sessions[host]['host'] = True
@@ -422,6 +441,14 @@ class WebTests(unittest.TestCase):
             self.assertRegex(html, r'src="/app\.js\?v=[0-9a-f]{12}"')
             self.assertRegex(html, r'href="/style\.css\?v=[0-9a-f]{12}"')
             self.assertEqual(request(clients[0], '/host.webmanifest')['start_url'], '/host')
+            with self.assertRaises(urllib.error.HTTPError) as disabled:
+                clients[0].open(base+'/api/share/wifi.png')
+            self.assertEqual(disabled.exception.code, 404)
+            self.app.set_meta('guest_wifi', {'ssid':'Guest','security':'nopass','password':''})
+            with clients[0].open(base+'/api/share/wifi.png') as response:
+                self.assertEqual(response.headers.get_content_type(), 'image/png')
+                self.assertEqual(response.headers['Cache-Control'], 'no-store')
+                self.assertTrue(response.read().startswith(bytes.fromhex('89504e470d0a1a0a')))
             states = [request(c, '/api/state') for c in clients]
             self.assertEqual(len({s['csrf'] for s in states}), 3)
             with self.assertRaises(urllib.error.HTTPError) as bad:

@@ -39,7 +39,22 @@ function info(song,metadata=false){const wrap=el('div',undefined,'songinfo'),lin
 function button(text,fn,cls){const b=el('button',text,cls);b.onclick=async()=>{b.disabled=true;try{await fn();message('');await refresh();}catch(e){message(e.message);}finally{b.disabled=false;}};return b;}
 let refreshInFlight;
 async function refresh(){if(refreshInFlight)return refreshInFlight;refreshInFlight=refreshState();try{return await refreshInFlight;}finally{refreshInFlight=null;}}
-async function refreshState(){try{const wasRunning=state.handoff?.status==='Running';state=await api('/api/state');csrf=state.csrf;if(window.kioskSession&&!window.kioskSession.ensure(csrf))return;const reloadDevices=state.host&&location.pathname==='/host'&&devicesLoaded&&!wasRunning&&state.enabled;render();if(reloadDevices)loadDevices();if(window.unlockKiosk)window.unlockKiosk();}catch(e){message(e.message);}}
+async function refreshState(){
+    try{
+        const wasRunning=state.handoff?.status==='Running';
+        const previousRecovery=state.soloist_recovery||{};
+        state=await api('/api/state');
+        csrf=state.csrf;
+        if(window.kioskSession&&!window.kioskSession.ensure(csrf))return;
+        const recovered=Object.entries(state.soloist_recovery||{}).some(([device,status])=>
+            status==='available'&&previousRecovery[device]!=='available');
+        const reloadDevices=state.host&&location.pathname==='/host'&&devicesLoaded&&
+            ((!wasRunning&&state.enabled)||recovered);
+        render();
+        if(reloadDevices)loadDevices();
+        if(window.unlockKiosk)window.unlockKiosk();
+    }catch(error){message(error.message);}
+}
 let actionRefreshTimer, actionRefreshGeneration=0;
 async function refreshAfterPlaybackAction(){
     const generation=++actionRefreshGeneration;
@@ -57,6 +72,8 @@ async function refreshAfterPlaybackAction(){
     if(generation===actionRefreshGeneration)actionRefreshTimer=setTimeout(tick,1000);
 }
 function render(){
+$('show-wifi-qr').hidden=!displayMode||!state.guest_wifi_available;
+$('show-qr').textContent=displayMode?'Request from your phone':'QR Code';
 const pageSwitch=$('host-page-switch'),brand=$('brand-home');
 const announcement=$('latest-announcement'), latest=state.latest_announcement;
 announcement.hidden=!latest||location.pathname!=='/';
@@ -384,6 +401,8 @@ async function showShareCode(host=false){
         const url=new URL(share.url);
         if(!['http:','https:'].includes(url.protocol))throw Error('Invalid server URL.');
         $('share-description').textContent=host?'Host sign-in is required to manage playback.':'Search, request and vote from your phone.';
+        $('share-url').hidden=false;
+        $('share-network-hint').hidden=false;
         $('share-url').textContent=url.href;
         $('share-url').href=url.href;
         $('qrcode').alt='QR code for '+page;
@@ -399,11 +418,35 @@ $('show-qr').onclick=()=>{
     $('share-title').textContent='QR Code';
     $('share-result').hidden=true;
     $('share-status').hidden=true;
+    $('qrcode').onload=$('qrcode').onerror=null;
     $('qrcode').removeAttribute('src');
     const choose=location.pathname==='/host';
     $('share-destinations').hidden=!choose;
     $('share-dialog').showModal();
     if(!choose)showShareCode();
+};
+$('show-wifi-qr').onclick=()=>{
+    const generation=++shareGeneration;
+    const status=$('share-status'), result=$('share-result'), code=$('qrcode');
+    $('share-title').textContent='Join guest Wi-Fi';
+    $('share-description').textContent='Scan with your phone’s camera to join the network.';
+    $('share-destinations').hidden=true;
+    $('share-url').hidden=true;
+    $('share-network-hint').hidden=true;
+    result.hidden=true;
+    status.textContent='Loading QR code…';
+    status.hidden=false;
+    code.alt='QR code to join the guest Wi-Fi network';
+    code.onload=()=>{
+        if(generation!==shareGeneration||!$('share-dialog').open)return;
+        result.hidden=false;
+        status.hidden=true;
+    };
+    code.onerror=()=>{
+        if(generation===shareGeneration&&$('share-dialog').open)status.textContent='Guest Wi-Fi QR code is unavailable.';
+    };
+    $('share-dialog').showModal();
+    code.src='/api/share/wifi.png';
 };
 $('share-guest').onclick=()=>showShareCode();
 $('share-host').onclick=()=>showShareCode(true);

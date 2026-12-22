@@ -23,6 +23,7 @@ class Diagnostics:
         self.lock = threading.RLock()
         self.sequence = 0
         self.slow_reads = {}
+        self.repeated_failures = {}
         self.queue_signature = None
 
     def opaque(self, value):
@@ -51,11 +52,20 @@ class Diagnostics:
             except Exception:
                 pass  # Observability must never turn a successful mutation into a failure.
 
-    def failure(self, kind, snapshot, category):
+    def failure(self, kind, snapshot, category, *, action=None, cooldown=0):
         with self.lock:
-            self.failures.append(dict(at=datetime.now(timezone.utc).isoformat(), category=category,
-                                      correlation=getattr(self.local, 'correlation', None), snapshot=snapshot))
-        self.emit(kind, category=category, snapshot=snapshot)
+            if cooldown:
+                key = (kind, category, action)
+                now = time.monotonic()
+                if now - self.repeated_failures.get(key, -cooldown) < cooldown:
+                    return
+                self.repeated_failures[key] = now
+            fields = dict(category=category, snapshot=snapshot)
+            if action:
+                fields['action'] = action
+            self.failures.append(dict(at=datetime.now(timezone.utc).isoformat(),
+                                      correlation=getattr(self.local, 'correlation', None), **fields))
+        self.emit(kind, **fields)
 
     def observe(self, snapshot):
         with self.lock:

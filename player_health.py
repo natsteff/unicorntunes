@@ -46,6 +46,23 @@ def restart_soloist():
     if result.returncode:raise ValueError('Soloist restart failed. Check its user service on the playback device.')
     return {'restarted':True,'service':soloist_status()['service']}
 
+def recover_soloist(mpd, expected_boot):
+    from pathlib import Path
+
+    if Path('/proc/sys/kernel/random/boot_id').read_text().strip() != expected_boot:
+        return {'deferred':'boot_changed'}
+    clock = command(['/usr/bin/timedatectl', 'show', '--property=NTPSynchronized', '--value'])
+    if clock.returncode or clock.stdout.strip() != 'yes':
+        return {'deferred':'clock'}
+    if dict(mpd.command('status')).get('state') != 'stop':
+        return {'deferred':'local_audio'}
+    audio = command(['pactl', 'list', 'short', 'sink-inputs'])
+    if audio.returncode or audio.stdout.strip():
+        return {'deferred':'audio_output'}
+    restarted = command(['systemctl', '--user', 'restart', 'soloist.service'])
+    return {'restarted': restarted.returncode == 0}
+
+
 def output_volume(volume=None, expected_sink=None):
     """Read or adjust only the playback user's current default PulseAudio sink."""
     def pactl(*args):

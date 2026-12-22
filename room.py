@@ -781,7 +781,11 @@ class RoomFeatures(RequestHistory):
         expires = (maintenance.get('installed') or {}).get('expires_at') if maintenance.get('device') == self.device else None
         warn_days = self.meta('soloist_update_schedule', {}).get('warn_days', 14) if host else 14
         expiry_warning = expires if type(expires) in (float, int) and 0 < expires <= time.time() + warn_days * 86400 else None
+        wifi = self.meta('guest_wifi', {})
         return {'welcome_headline': welcome,
+                'guest_wifi_available': bool(wifi),
+                'guest_wifi_settings': {key:wifi[key] for key in ('ssid','security') if key in wifi} if host else {},
+                'soloist_recovery': self.soloist_recovery_status() if host else {},
                 'player_auto_start': self.meta('player_auto_start', {}) if host else {},
                 'player_names': dict(player_names, **aliases) if host else {},
                 'player_aliases': aliases if host else {},

@@ -309,7 +309,8 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures,
     def shopdesk_play_now(self, sid, device, uri, approved_limit):
         if not device or device != self.device:
             raise f.Failure('Select the playback player in Host Desk and try again.')
-        if self.startup_pending or self.timeline_paused() or self.timeline_boundary or self.library_writes_running(device):
+        if (self.soloist_recovery_running(device) or self.startup_pending or self.timeline_paused()
+                or self.timeline_boundary or self.library_writes_running(device)):
             raise f.Failure('Wait for the current playback operation before starting a track.')
         if self.db.execute("SELECT 1 FROM songs WHERE state IN ('sending','accepted','queued','uncertain')").fetchone():
             raise f.Failure('Resolve the pending handoff in Host Desk before starting a track.')
@@ -710,6 +711,8 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures,
         return False
 
     def start_session(self, device, accepting, *, local_status=None, gathering_background=False, devices=None):
+        if self.soloist_recovery_running(device):
+            raise f.Failure('Wait for the selected player’s Soloist recovery to finish.')
         if self.timeline_media_active():
             raise f.Failure('Wait for the current announcement to finish.')
         if self.library_writes_running(device):
@@ -1125,7 +1128,11 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures,
                 result = self._action(sid, route, body)
             except Exception as error:
                 if observed or (route.startswith('/api/host/') and self.sessions.get(sid,{}).get('host')):
-                    self.diagnostics.failure('action.failed', before, category(error))
+                    action = route if observed or route in ('/api/host/playback-helper',
+                                                             '/api/host/player-health',
+                                                             '/api/host/soloist-update') else 'host.other'
+                    self.diagnostics.failure('action.failed', before, category(error),
+                                             action=action, cooldown=0 if observed else 300)
                 raise
             if observed:
                 self.diagnostics.emit('action.completed', action=route, snapshot=self.diagnostic_snapshot())
@@ -1141,6 +1148,9 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures,
             return {'ok': True}
         if route.startswith('/api/host/') and not session['host']:
             raise PermissionError('Host access required.')
+        if route in ('/api/host/pause', '/api/host/resume', '/api/host/skip', '/api/host/announcement-play-saved',
+                     '/api/host/end-session') and self.soloist_recovery_running(self.device):
+            raise f.Failure('Wait for the current player’s Soloist recovery to finish.')
         if self.spotify_status_retry and route in (
             '/api/host/start', '/api/host/gathering', '/api/host/pause', '/api/host/resume',
             '/api/host/skip', '/api/host/clear-queue', '/api/host/end-session',
@@ -1228,6 +1238,26 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures,
                 values[device] = {'volume':volume, 'applied_at':time.time()}
                 self.set_meta('player_spotify_volume', values)
             return {'accepted':True}
+        if route == '/api/host/guest-wifi':
+            ssid, security, password = (body.get(key) for key in ('ssid', 'security', 'password'))
+            if (not isinstance(ssid, str) or len(ssid.encode()) > 32 or
+                    any(ord(char) < 32 or ord(char) == 127 for char in ssid)
+                    or security not in ('WPA', 'nopass') or not isinstance(password, str)):
+                raise f.Failure('Enter a network name of up to 32 bytes and choose a security type.')
+            if not ssid:
+                self.set_meta('guest_wifi', {})
+                return {'ok':True}
+            if security == 'WPA':
+                saved = self.meta('guest_wifi', {})
+                if not password and saved.get('ssid') == ssid and saved.get('security') == security:
+                    password = saved.get('password', '')
+                if not (8 <= len(password) <= 63 and all(32 <= ord(char) < 127 for char in password)
+                        or re.fullmatch(r'[0-9a-fA-F]{64}', password)):
+                    raise f.Failure('Enter a WPA passphrase of 8–63 printable ASCII characters or a 64-digit hex key.')
+            else:
+                password = ''
+            self.set_meta('guest_wifi', {'ssid':ssid,'security':security,'password':password})
+            return {'ok':True}
         if route == '/api/host/diagnostics':
             return self.diagnostic_report()
         if route == '/api/host/account':
@@ -1522,6 +1552,16 @@ def handler(app):
                         self.respond(202 if post and payload['phase'] == 'waiting' else 200, payload)
                         return
                     if not post:
+                        if parsed.path == '/api/share/wifi.png':
+                            from guest_flyer import wifi_qr
+                            network = app.meta('guest_wifi', {})
+                            if not network:
+                                raise LookupError('Guest Wi-Fi QR is not configured.')
+                            app.limit(('share-wifi-qr', self.client_address[0]), 60)
+                            png = BytesIO()
+                            wifi_qr(network).save(png, 'PNG')
+                            self.respond(200, png.getvalue(), 'image/png')
+                            return
                         if parsed.path in ('/api/share', '/api/share/qr.png'):
                             page = parse_qs(parsed.query).get('page', ['guest'])[0]
                             if page not in ('guest', 'host'):
@@ -1808,6 +1848,7 @@ def main():
                 app.poll()
                 app.check_linked_player_boot()
                 app.collect_soloist_session_status()
+                app.check_soloist_recovery()
                 now = time.monotonic()
                 if now >= maintenance_check:
                     maintenance_check = now + 300

@@ -9,7 +9,7 @@ from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas
 
 
-def guest_qr(url, web_root):
+def guest_qr(url, web_root=None):
     qr = QrCodeWidget(url, barLevel='H').qr
     qr.make()
     modules = qr.getModuleCount()
@@ -25,7 +25,7 @@ def guest_qr(url, web_root):
 
     # Small symbols have no alignment pattern in the center. Keep all
     # functional patterns intact for larger symbols, including long URLs.
-    if modules <= 41:
+    if web_root is not None and modules <= 41:
         diameter = 5 * scale
         left = (size - diameter) // 2
         draw.ellipse((left, left, left + diameter - 1, left + diameter - 1), fill='white')
@@ -37,6 +37,15 @@ def guest_qr(url, web_root):
         ImageDraw.Draw(mask).ellipse((0, 0, badge_size - 1, badge_size - 1), fill=255)
         artwork.paste(badge, (left + inset, left + inset), mask)
     return artwork
+
+
+def wifi_qr(network):
+    def escape(value):
+        return ''.join(chr(92) + char if char in (';', ',', ':', '"', chr(92)) else char for char in value)
+
+    ssid, security = escape(network['ssid']), network['security']
+    password = escape(network.get('password', ''))
+    return guest_qr(f'WIFI:T:{security};S:{ssid};P:{password};;')
 
 
 def guest_flyer(url, web_root, monochrome=False):

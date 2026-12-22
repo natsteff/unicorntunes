@@ -168,6 +168,12 @@ When a session starts automatically or manually, UnicornTunes reads the linked p
 
 The updater preserves the service and paired data, backs up the executable and verifies the restarted user service. The Host desk reports whether Spotify discovery was observed. Confirm audible playback after applying a build.
 
+## Automatic Spotify discovery recovery
+
+Install playback helper 15 or newer on each linked player to enable automatic recovery. When a reachable player is missing from consecutive successful Spotify device listings, UnicornTunes checks that playback can safely remain idle. The helper checks that the boot identity is unchanged, the clock is synchronized, MPD is stopped, and the PulseAudio output has no active inputs. UnicornTunes requests at most one Soloist restart per player boot and checks whether the same Spotify device returns. Host Desk shows whether recovery is waiting, succeeded, or needs attention.
+
+The [clock synchronization drop-in](#wait-for-clock-synchronization-before-starting-soloist) prevents the known stale-clock login failure at boot. Use the Host Desk playback-helper update or the [manual helper update procedure](LOCAL_FILES.md#update-the-playback-device) to install the recovery support on existing devices.
+
 ## Service diagnostics
 
 Use your own unit name in place of PLAYER_UNIT:

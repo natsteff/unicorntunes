@@ -84,6 +84,10 @@ Waiting requests take priority over background music. Once the last request ends
 
 **Player Alias Name** shows the name reported by Spotify Connect until you save a custom name. The alias appears in UnicornTunes, including the default guest welcome. Save a blank field to return to the reported name.
 
+### Kiosk QR codes
+
+The guest kiosk header has **Request from your phone** for the guest page. To add **Wi-Fi QR Code**, configure the guest network under **UnicornTunes settings → Guest Wi-Fi QR code**. Visitors who can see the code can join the configured network.
+
 ### ShopDesk mini player
 
 Open `/host?mode=shopdesk` on your UnicornTunes server for a compact view of the current track. Sign in to pause or resume playback, search tracks or artists, and choose **Play now** or **Add to queue**. The mini player uses the player already selected in Host Desk. **Resume** resumes audio. Use Host Desk to restart automatic request handoff.
