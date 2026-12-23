@@ -17,6 +17,7 @@ These checks require the actual playback device, speakers and guest devices. Aut
 ## Update and maintenance checks
 
 - [ ] Confirm the Docker version after `dcupd` and check the release notes for any required restricted-agent update.
+- [ ] On each systemd Linux Soloist player, install the [clock synchronization drop-in](SOLOIST_DEVICE_SETUP.md#wait-for-clock-synchronization-before-starting-soloist) before enabling the service. Confirm `systemctl --user show soloist.service -p DropInPaths` lists `10-clock-sync.conf`. On a cold boot, verify that time synchronizes, Soloist logs in, and Host Desk lists the player without a manual reconnect.
 - [ ] On each Pine64, record the Soloist version and build timestamp from `soloist --version`. Plan maintenance before the 90-day build expiry. [Pine64 update procedure](SOLOIST_DEVICE_SETUP.md#update-spotify-soloist)
 - [ ] After a Soloist update, confirm its user service is running, refresh the Host desk player list and verify audible Spotify playback. If local files are enabled, test the connection and play a local request.
 - [ ] After changing local music files, run **Scan library changes** and check the indexed results.

@@ -84,9 +84,9 @@ Waiting requests take priority over background music. Once the last request ends
 
 **Player Alias Name** shows the name reported by Spotify Connect until you save a custom name. The alias appears in UnicornTunes, including the default guest welcome. Save a blank field to return to the reported name.
 
-### Kiosk QR codes
+### Request and Wi-Fi QR codes
 
-The guest kiosk header has **Request from your phone** for the guest page. To add **Wi-Fi QR Code**, configure the guest network under **UnicornTunes settings → Wi-Fi QR code**. You can customize the popup title and instructions there. Visitors who can see the code can join the configured network.
+The guest kiosk header has **Request from your phone** for the guest page. Configure a network under **UnicornTunes settings → Wi-Fi QR code** to show **Wi-Fi QR Code** on the Guest Page, Host Desk, and kiosks. It also appears inside the ShopDesk mini player’s expanded panel. You can customize the popup title and instructions there. Visitors who can see the code can join the configured network.
 
 ### ShopDesk mini player
 

@@ -115,7 +115,7 @@
 #now .now-track-with-favorite .favorite-action{width:clamp(100px,28vw,125px);padding-inline:6px;min-height:44px}
 @media(max-width:480px){
   .guest-page header .brand-logo{width:clamp(96px,33vw,145px);height:auto}
-  .guest-page header .header-actions{flex-wrap:nowrap;gap:6px}
+  .guest-page header .header-actions{flex-wrap:wrap;gap:6px}
   .guest-page header .header-actions button{padding-inline:8px}
   .track-actions button{min-height:44px}
 }

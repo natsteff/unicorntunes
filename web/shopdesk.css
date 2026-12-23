@@ -24,3 +24,7 @@ select { min-height: 38px; }
 #results .actions { margin-top: 5px; }
 .primary { background: #a6201a; border-color: #db625b; }
 #results h2 { margin: 0; font-size: 15px; }
+
+#wifi-toggle { margin-top: 12px; }
+#wifi-code h2 { font-size: 16px; }
+#wifi-image { display: block; width: min(100%, 240px); height: auto; }

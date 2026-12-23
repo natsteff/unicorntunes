@@ -39,6 +39,12 @@ function render() {
     byId('panel-title').textContent = host ? 'Music search' : 'Host sign-in';
     byId('sign-in').hidden = !connected || host;
     byId('search').hidden = !host;
+    const wifiAvailable = connected && state?.guest_wifi_available;
+    byId('wifi-toggle').hidden = !wifiAvailable;
+    if (!wifiAvailable && !byId('wifi-code').hidden) setWifiCode(false);
+    byId('wifi-title').textContent = state?.guest_wifi_popup?.title || 'Join the Wi-Fi network';
+    byId('wifi-instructions').textContent = state?.guest_wifi_popup?.instructions ||
+        'Scan this code with your phone’s camera to join the network used by UnicornTunes.';
     results.hidden = !host;
     if (!host) more.hidden = true;
     results.querySelectorAll('[data-track-action]').forEach(button => {
@@ -65,11 +71,34 @@ async function refresh() {
     render();
 }
 
+function setWifiCode(open) {
+    const image = byId('wifi-image');
+    byId('wifi-code').hidden = !open;
+    byId('wifi-toggle').setAttribute('aria-expanded', String(open));
+    if (open) {
+        image.hidden = false;
+        byId('wifi-status').hidden = true;
+        image.src = '/api/share/wifi.png';
+    } else {
+        image.removeAttribute('src');
+    }
+}
+
+byId('wifi-toggle').onclick = () => setWifiCode(byId('wifi-code').hidden);
+byId('wifi-image').onerror = () => {
+    if (byId('wifi-code').hidden) return;
+    byId('wifi-image').hidden = true;
+    byId('wifi-status').hidden = false;
+};
+
 function setPanel(open) {
     panel.hidden = !open;
     byId('expand').setAttribute('aria-expanded', String(open));
     window.chrome?.webview?.postMessage({type:'unicorntunes.shopdesk.search', open});
-    if (!open) byId('expand').focus();
+    if (!open) {
+        setWifiCode(false);
+        byId('expand').focus();
+    }
     else byId(state?.host ? 'query' : 'host-password').focus();
 }
 

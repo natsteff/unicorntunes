@@ -11,6 +11,7 @@
             api('/api/guest/switch', {kiosk: true}, function (error) { changing = false; done(error); });
         },
         onReset: function () {
+            setWifiCode(false);
             searchGeneration += 1; results = []; more = false; offset = 0;
             $('guest-input').value = ''; $('query').value = ''; $('source').value = 'all';
             $('name-form').hidden = true; $('search-status').textContent = ''; $('pages').hidden = true;
@@ -100,7 +101,32 @@
         }
         syncControls();
     }
+    function setWifiCode(open) {
+        var image = $('wifi-image');
+        $('wifi-code').hidden = !open;
+        $('wifi-toggle').setAttribute('aria-expanded', String(open));
+        if (open) {
+            image.hidden = false;
+            $('wifi-status').hidden = true;
+            image.src = '/api/share/wifi.png';
+        } else {
+            image.removeAttribute('src');
+        }
+    }
+    $('wifi-toggle').onclick = function () { setWifiCode($('wifi-code').hidden); };
+    $('wifi-image').onerror = function () {
+        if ($('wifi-code').hidden) { return; }
+        this.hidden = true;
+        $('wifi-status').hidden = false;
+    };
+
     function render() {
+        var wifi = state.guest_wifi_popup || {};
+        $('wifi-toggle').hidden = !state.guest_wifi_available;
+        if (!state.guest_wifi_available && !$('wifi-code').hidden) { setWifiCode(false); }
+        $('wifi-title').textContent = wifi.title || 'Join the Wi-Fi network';
+        $('wifi-instructions').textContent = wifi.instructions ||
+            'Scan this code with your phone’s camera to join the network used by UnicornTunes.';
         $('version').textContent = state.version ? 'v' + state.version : '';
         $('guest').textContent = 'Current guest: ' + (state.profile ? state.profile.name : 'Guest');
         $('queue-status').textContent = state.accepting ? 'Requests open · ' + state.queue.length + ' in queue' : 'Requests paused by host';

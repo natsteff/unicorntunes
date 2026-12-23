@@ -17,7 +17,7 @@
       <button id="playback" type="button" disabled>Play</button>
       <button id="expand" type="button" aria-controls="panel" aria-expanded="false">Sign in</button>
     </section>
-    <section id="panel" aria-label="Music search and host sign-in" hidden>
+    <section id="panel" aria-label="Music search, host sign-in, and Wi-Fi" hidden>
       <div class="panel-heading">
         <h1 id="panel-title">Music search</h1>
         <button id="close" type="button">Close</button>
@@ -34,6 +34,13 @@
         <select id="search-type"><option value="track">Track</option><option value="artist">Artist</option></select>
         <button type="submit">Search</button>
       </form>
+      <button id="wifi-toggle" type="button" aria-expanded="false" aria-controls="wifi-code" hidden>Wi-Fi QR Code</button>
+      <section id="wifi-code" aria-labelledby="wifi-title" hidden>
+        <h2 id="wifi-title"></h2>
+        <p id="wifi-instructions"></p>
+        <img id="wifi-image" alt="QR code to join the Wi-Fi network used by UnicornTunes">
+        <p id="wifi-status" role="status" hidden>Wi-Fi QR code is unavailable.</p>
+      </section>
       <p id="notice" role="status"></p>
       <ul id="results"></ul>
       <button id="more" type="button" hidden>More results</button>

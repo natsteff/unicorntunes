@@ -72,7 +72,7 @@ async function refreshAfterPlaybackAction(){
     if(generation===actionRefreshGeneration)actionRefreshTimer=setTimeout(tick,1000);
 }
 function render(){
-$('show-wifi-qr').hidden=!displayMode||!state.guest_wifi_available;
+$('show-wifi-qr').hidden=!state.guest_wifi_available;
 $('show-qr').textContent=displayMode?'Request from your phone':'QR Code';
 const pageSwitch=$('host-page-switch'),brand=$('brand-home');
 const announcement=$('latest-announcement'), latest=state.latest_announcement;
@@ -443,7 +443,7 @@ $('show-wifi-qr').onclick=()=>{
         status.hidden=true;
     };
     code.onerror=()=>{
-        if(generation===shareGeneration&&$('share-dialog').open)status.textContent='Guest Wi-Fi QR code is unavailable.';
+        if(generation===shareGeneration&&$('share-dialog').open)status.textContent='Wi-Fi QR code is unavailable.';
     };
     $('share-dialog').showModal();
     code.src='/api/share/wifi.png';
