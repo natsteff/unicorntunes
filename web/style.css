@@ -238,14 +238,6 @@
 }
 .display-mode .kiosk-guest-status { margin-inline-end: auto; }
 .display-mode .kiosk-guest-status small { display: block; }
-.display-mode #kiosk-more { position: relative; }
-.display-mode #kiosk-more[open] #open-stats {
-  position: absolute;
-  z-index: 1;
-  bottom: calc(100% + 4px);
-  inset-inline-end: 0;
-  min-width: max-content;
-}
 .display-mode #results .song, .display-mode #queue .song { gap: 10px; padding-block: 10px; }
 .display-mode .songinfo a { font-size: clamp(18px, 1.35vw, 26px); white-space: normal; overflow-wrap: anywhere; }
 .display-mode .song .cover { width: clamp(40px, 3.5vw, 68px); height: auto; aspect-ratio: 1; }
@@ -271,4 +263,66 @@
 @media (max-width: 959px) {
   .display-mode .layout { grid-template-columns: minmax(0, 1fr); }
   .display-mode .kiosk-request-scroll { padding-bottom: 12px; }
+}
+
+.mobile-browse-icon, .mobile-local-label, .mobile-search-heading, .mobile-search-guidance { display: none; }
+.mobile-guest > header { padding: 10px 16px; }
+.mobile-guest > main { padding: 14px 16px 24px; }
+.mobile-guest header .brand-logo { width: clamp(105px, 32vw, 150px); height: auto; }
+.mobile-guest header .tag, .mobile-guest header .live { display: none; }
+.mobile-guest #show-qr, .mobile-guest #edit-guest-name { min-height: 44px; }
+.mobile-guest .intro { border-bottom: 1px solid #383838; margin-bottom: 18px; }
+.mobile-guest .intro h1 { font-size: clamp(24px, 6vw, 36px); line-height: 1.1; }
+.mobile-guest .intro h1 br { display: none; }
+.mobile-guest #mobile-request-status { color: #ffb092; }
+.mobile-guest #mobile-request-status.requests-open { color: #a9dfa4; }
+.mobile-guest #mobile-request-status::before { content: '●'; margin-inline-end: 6px; }
+.mobile-guest #guest-search-section { margin-bottom: 14px; scroll-margin-top: 12px; }
+.mobile-guest #guest-search-section .sectionhead > span,
+.mobile-guest .desktop-search-heading, .mobile-guest .desktop-search-guidance { display: none; }
+.mobile-guest .mobile-search-heading, .mobile-guest .mobile-search-guidance { display: block; }
+.mobile-guest .mobile-search-guidance { margin: 0 0 10px; }
+.mobile-guest #guest-search-section h2 { font-size: clamp(24px, 6vw, 32px); line-height: 1.12; }
+.mobile-guest #search .searchbar { border-color: #777; }
+.mobile-guest #search .searchbar input { min-width: 0; font-size: 17px; }
+.mobile-guest #search .searchbar button, .mobile-guest #search .search-options > summary {
+  min-height: 48px;
+  font-size: 15px;
+}
+.mobile-guest #search .search-options > summary { padding: 12px; border: 1px solid #606060; border-radius: 8px; }
+.mobile-guest .mobile-local-only #search, .mobile-guest .mobile-local-only .sectionhead,
+.mobile-guest .mobile-local-only .mobile-search-guidance { display: none; }
+.mobile-guest #room-toolbar {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+.mobile-guest #room-toolbar > button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  min-height: 58px;
+  font-size: 14px;
+  text-align: start;
+  white-space: normal;
+}
+.mobile-guest .mobile-browse-icon { display: block; width: 24px; height: 24px; flex: 0 0 24px; }
+.mobile-guest .mobile-local-label { display: inline; }
+.mobile-guest .desktop-local-label { display: none; }
+.mobile-guest .guest-now .now-track { grid-template-columns: 56px minmax(0, 1fr); }
+.mobile-guest .guest-now .now-track .cover { width: 56px; height: 56px; }
+.mobile-guest .guest-now .now-track h2 { font-size: 20px; }
+.mobile-guest .songinfo { min-width: 0; }
+.mobile-guest .songinfo a { overflow-wrap: anywhere; }
+.mobile-guest #queue button, .mobile-guest #results button { min-height: 44px; }
+#guest-favorites-dialog { text-align: start; }
+#guest-favorites-dialog #close-favorites { min-height: 44px; flex-shrink: 0; }
+#guest-favorites-dialog .sectionhead {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #121212;
 }

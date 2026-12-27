@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" role="img" aria-label="playlists"><defs>
+<linearGradient id="chrome" x1="0" y1="0" x2="0.15" y2="1">
+<stop offset="0" stop-color="#ffffff"/><stop offset=".28" stop-color="#d7dce1"/><stop offset=".47" stop-color="#fafbfc"/><stop offset=".52" stop-color="#a4aab2"/><stop offset="1" stop-color="#e6e8eb"/>
+</linearGradient>
+<linearGradient id="red" x1="0" y1="0" x2="0.2" y2="1">
+<stop offset="0" stop-color="#ff514c"/><stop offset=".48" stop-color="#ec242b"/><stop offset="1" stop-color="#a60917"/>
+</linearGradient>
+</defs>
+<path d="M10 20H70L62 32H10Z M10 39H59L51 51H10Z M10 58H39L31 70H10Z" fill="#111215" stroke="#090a0c" stroke-width="6" stroke-linejoin="round"/>
+<path d="M10 20H70L62 32H10Z M10 39H59L51 51H10Z M10 58H39L31 70H10Z" fill="url(#chrome)" stroke="#f1f3f5" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M50 42 83 33 83 67c0 5-5 10-12 10-5 0-8-3-8-7 0-5 5-9 12-9h2V48l-21 6v22c0 5-5 10-12 10-6 0-9-3-9-7 0-5 5-9 12-9h3Z" fill="#101113" stroke="#08090a" stroke-width="6" stroke-linejoin="round"/>
+<path d="M50 42 83 33 83 67c0 5-5 10-12 10-5 0-8-3-8-7 0-5 5-9 12-9h2V48l-21 6v22c0 5-5 10-12 10-6 0-9-3-9-7 0-5 5-9 12-9h3Z" fill="url(#red)" stroke="#f5f6f7" stroke-width="2.2" stroke-linejoin="round"/>
+<path d="m53 44 27-7v4l-27 7Z" fill="#ff6a62" opacity=".8"/>
+</svg>

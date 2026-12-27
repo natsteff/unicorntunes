@@ -234,6 +234,11 @@ $('browse-local').onclick=()=>{
     if(location.pathname!=='/display')jumpToSearch();
 };
 function jumpToSearch(){
+    if(document.body.classList.contains('mobile-guest')){
+        if(searchSection.hidden)return;
+        searchSection.scrollIntoView({block:'start'});
+        return;
+    }
     const dialog=$('guest-search-dialog');
     if(!dialog.open)dialog.showModal();
     $('query').focus({preventScroll:true});
@@ -241,10 +246,46 @@ function jumpToSearch(){
 const searchSection=$('guest-search-section'), playbackLayout=searchSection.closest('.layout');
 const layoutPosition=document.createComment('Guest playback layout');
 playbackLayout.before(layoutPosition);
-const favoritesPanel=$('favorites-panel'), favoritesPosition=document.createComment('Host favorites panel');
-favoritesPanel.before(favoritesPosition);
+const favoritesPanel=$('favorites-panel');
 const statsButton=$('open-stats'), statsPosition=document.createComment('Room stats button');
 statsButton.before(statsPosition);
+
+const mobileGuestQuery=matchMedia('(max-width: 700px)');
+const messagePosition=document.createComment('Guest status position');
+$('message').before(messagePosition);
+const mobileFilters=searchSection.querySelector('.search-options');
+const mobileFilterFields=[
+    searchSection.querySelector('.quick-search-filters'),
+    $('search-source').closest('label'),
+    $('search-limit').closest('label')
+].map(field=>{
+    const position=document.createComment('Search filter position');
+    field.before(position);
+    return {field,position};
+});
+
+function mountGuestSearch(){
+    const mobile=location.pathname==='/'&&mobileGuestQuery.matches;
+    document.body.classList.toggle('mobile-guest',mobile);
+    if(mobile){
+        $('guest-search-dialog').close();
+        $('room-toolbar').before($('message'),searchSection);
+        mobileFilters.querySelector('summary').textContent='Advanced Search';
+        mobileFilters.querySelector('summary').after(...mobileFilterFields.map(({field})=>field));
+    }else if(location.pathname!=='/display'){
+        $('guest-search-dialog').append(searchSection);
+        messagePosition.after($('message'));
+        for(const {field,position} of mobileFilterFields)position.after(field);
+        mobileFilters.querySelector('summary').textContent='Advanced Search Options';
+    }
+    $('query').placeholder=mobile?'Song or artist':location.pathname==='/display'?$('query').placeholder:'';
+    $('open-top-forty').hidden=!(mobile||location.pathname==='/display')||state.guest_controls?.stats===false;
+}
+mobileGuestQuery.addEventListener('change',()=>{
+    if(location.pathname!=='/')return;
+    mountGuestSearch();
+    if(state.queue)render();
+});
 
 function mountPage(){
     const host=location.pathname==='/host', guest=location.pathname==='/';
@@ -259,13 +300,9 @@ function mountPage(){
         window.mountHostPlayback(playbackLayout);
     }else layoutPosition.after(playbackLayout);
 
-    if(guest||host){
-        $('guest-search-dialog').append(searchSection);
-        $('guest-favorites-dialog').append(favoritesPanel);
-    }else{
-        playbackLayout.prepend(searchSection);
-        favoritesPosition.after(favoritesPanel);
-    }
+    if(!guest&&!host)playbackLayout.prepend(searchSection);
+    $('guest-favorites-dialog').append(favoritesPanel);
+    mountGuestSearch();
     if(guest)document.querySelector('.header-actions').insertBefore(statsButton,$('show-qr'));
     else statsPosition.after(statsButton);
 }
