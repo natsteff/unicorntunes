@@ -43,6 +43,31 @@ class QueueCompletionTests(unittest.TestCase):
         self.app.poll(True)
         self.assertEqual(self.app.db.execute('SELECT song FROM plays').fetchone()[0],1)
 
+    def test_finish_background_holds_until_the_observed_track_changes(self):
+        self.app.poll(True)
+        current = self.app.request_timing_track()
+        self.assertEqual(current, fixtures.SPOTIFY)
+        self.app.action(self.sid, '/api/request', {'uri': A, 'background_uri': current, 'finish_background': True})
+        self.events.clear()
+        self.app.poll(True)
+        self.assertEqual(self.app.queue('')[0]['state'], 'waiting')
+        self.assertFalse(any(e[0] == 'spotify' and e[2] != 'GET' for e in self.events))
+        self.spotify.state['item'] = dict(self.spotify.state['item'], uri='spotify:track:' + 'z' * 22)
+        self.app.poll(True)
+        self.assertTrue(any(e[:3] == ('spotify', '/me/player/play', 'PUT') for e in self.events))
+        self.assertIsNone(self.app.background_request_hold)
+
+    def test_play_now_releases_background_hold_in_existing_queue_order(self):
+        self.app.poll(True)
+        current = self.app.request_timing_track()
+        self.app.action(self.sid, '/api/request', {'uri': A, 'background_uri': current, 'finish_background': True})
+        second = 'spotify:track:' + 'x' * 22
+        self.app.catalog[second] = dict(self.app.catalog[A], uri=second)
+        self.app.action(self.sid, '/api/request', {'uri': second, 'background_uri': current, 'finish_background': False})
+        self.app.poll(True)
+        self.assertEqual(self.app.queue('')[0]['uri'], A)
+        self.assertEqual(self.app.queue('')[0]['state'], 'accepted')
+
     def test_stale_playing_row_does_not_block_background_interruption(self):
         self.owned()
         self.app.submit(self.sid, A)  # Submitted before the next poll retires ownership.

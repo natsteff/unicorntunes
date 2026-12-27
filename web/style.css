@@ -156,6 +156,7 @@
   font-size: clamp(20px, 2vw, 38px);
   overflow-wrap: anywhere;
 }
+.display-mode .kiosk-context strong em { font-family: Georgia, serif; font-weight: 400; color: #e52521; }
 .display-mode .kiosk-context span { color: #ffb092; }
 .display-mode .kiosk-context .requests-open { color: #a9dfa4; }
 .display-mode > main { padding-block: 14px 6px; }
@@ -276,7 +277,7 @@
 .mobile-guest > header .brand { grid-column: 1; grid-row: 1; justify-self: start; }
 .mobile-guest > header .header-controls {
   grid-column: 2;
-  grid-row: 1 / span 2;
+  grid-row: 1;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
@@ -284,7 +285,7 @@
   align-self: center;
 }
 .mobile-guest > header #copy-headline {
-  grid-column: 1;
+  grid-column: 1 / -1;
   grid-row: 2;
   margin: 0;
   font-size: clamp(19px, 5.6vw, 28px);
@@ -297,8 +298,19 @@
 .mobile-guest header .tag, .mobile-guest header .live { display: none; }
 .mobile-guest #show-qr, .mobile-guest #edit-guest-name { min-height: 44px; }
 .mobile-guest .intro { margin: 0; padding: 0; }
-.mobile-guest .intro #guest-greeting { margin: 0 0 4px; }
-.mobile-guest #mobile-request-status { margin: 0; font-size: 12px; color: #ffb092; }
+.mobile-guest .intro #guest-greeting {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 4px;
+}
+.mobile-guest #guest-greeting-name {
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+.mobile-guest #guest-greeting-name:empty { display: none; }
+.mobile-guest #edit-guest-name { flex: none; font-size: 12px; }
+.mobile-guest #mobile-request-status { margin-inline-start: auto; font-size: 12px; color: #ffb092; white-space: nowrap; }
 .mobile-guest #mobile-request-status.requests-open { color: #a9dfa4; }
 .mobile-guest #mobile-request-status::before { content: '●'; margin-inline-end: 6px; }
 .mobile-guest #guest-search-section { margin-bottom: 14px; scroll-margin-top: 12px; }
@@ -357,3 +369,27 @@
   z-index: 1;
   background: #121212;
 }
+
+
+@media (min-width: 360px) {
+  .mobile-guest #room-toolbar {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .mobile-guest #room-toolbar > button {
+    flex-direction: column;
+    justify-content: center;
+    gap: 4px;
+    min-height: 72px;
+    padding: 4px 2px;
+    font-size: 12px;
+    line-height: 1.15;
+    text-align: center;
+  }
+  .mobile-guest #open-top-forty .mobile-browse-icon {
+    width: 32px;
+    height: 28px;
+    flex-basis: 28px;
+  }
+}
+#request-timing-dialog .buttons { justify-content: center; }

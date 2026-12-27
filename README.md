@@ -65,7 +65,7 @@ Follow the [Docker installation guide](DEPLOY.md) to configure the address, star
 4. In **Playback → Player & session**, leave **Use everyday settings** selected or choose a saved **Gathering profile**. Click **Start session**. If you chose a saved profile, confirm the new gathering. Confirm the status says **Running** and music is audible. If the player has no existing playback context or saved background music, add a request to give the session a track to start with.
 5. Share the Guest Page URL or show its QR code. Guests can open the page in their browsers.
 
-Waiting requests take priority over background music. Once the last request ends, UnicornTunes can return to the configured background selection. Background playlist shuffle is configurable per player.
+When background music is playing, guests can choose **Play Now** (the default) or **Let current track finish**. Both choices keep the normal request order. Once the last request ends, UnicornTunes can return to the configured background selection. Background playlist shuffle is configurable per player.
 
 ### Host Desk
 

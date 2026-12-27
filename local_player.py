@@ -1262,6 +1262,7 @@ class LocalPlayback:
         return (self.startup_pending or {}).get('device') or self.device
 
     def stop_session_handoff(self):
+        self.background_request_hold = None
         self.mark_manual_playback_stop()
         self.enabled = False
         self.idle_ready = False

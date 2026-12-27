@@ -2,16 +2,19 @@
   <defs>
     <linearGradient id="silver" x2="0" y2="1">
       <stop stop-color="#fff"/>
-      <stop offset=".46" stop-color="#e9e9ed"/>
-      <stop offset=".53" stop-color="#8c929a"/>
+      <stop offset=".48" stop-color="#e9e9ed"/>
+      <stop offset=".53" stop-color="#999fa8"/>
       <stop offset="1" stop-color="#f2f2f5"/>
     </linearGradient>
     <linearGradient id="red" x2="0" y2="1">
-      <stop stop-color="#ff6969"/>
-      <stop offset="1" stop-color="#b60619"/>
+      <stop stop-color="#ff6363"/>
+      <stop offset="1" stop-color="#c51226"/>
     </linearGradient>
   </defs>
-  <path d="M12 24h72v49H12z" fill="#18191c" stroke="#08090a" stroke-width="11" stroke-linejoin="round"/>
-  <path d="M12 24h72v49H12z" fill="#18191c" stroke="url(#silver)" stroke-width="6" stroke-linejoin="round"/>
-  <path d="M24 36v16h19m-5-16v26m19-25h11l5 5v13l-5 5H57l-5-5V42z" fill="none" stroke="url(#red)" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M16 8h72l-8 80H8z" fill="#131416" stroke="#08090a" stroke-width="9" stroke-linejoin="round"/>
+  <path d="M16 8h72l-8 80H8z" fill="#131416" stroke="url(#silver)" stroke-width="4" stroke-linejoin="round"/>
+  <g transform="skewX(-8)" fill="none" stroke-width="5" stroke-linejoin="round">
+    <path d="M24 22h14m-7 0v16m24-16H44v16h11zm7 16V22h11l3 3v4l-3 3H62" stroke="url(#silver)"/>
+    <path d="M34 48v18h19m-6-18v28m17-28h12l4 4v20l-4 4H64l-4-4V52z" stroke="url(#red)" stroke-width="7"/>
+  </g>
 </svg>

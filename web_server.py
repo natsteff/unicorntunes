@@ -121,6 +121,7 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures,
         self.password = f.load(hostfile)['password']
         self.room_init()
         self.idle_ready = False
+        self.background_request_hold = None
         self.local_init()
         self.diagnostics = Diagnostics()
         self.account_cache = {'status':'unverified','display_name':None,'verified_at':None}
@@ -164,6 +165,16 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures,
         if len(q) >= count:
             raise f.Failure('Please wait before trying again.')
         q.append(now)
+
+    def request_timing_track(self):
+        now = self.now or {}
+        if (not self.enabled or not self.device or getattr(self, 'observed_device', None) != self.device
+                or not now.get('playing') or self.local_active or self.timeline_spotify
+                or not self.updated or time.time() - self.updated > 15):
+            return None
+        if self.db.execute("SELECT 1 FROM songs WHERE state IN ('sending','accepted','queued','uncertain','playing')").fetchone():
+            return None
+        return now.get('uri')
 
     def update_idle_state(self, state):
         """Recognize a fresh observed end, not an arbitrary pause or inactive player."""
@@ -486,6 +497,18 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures,
                 return
             row=next((r for r in self.queue('') if r['state']=='waiting'),None)
             owned = self.db.execute("SELECT 1 FROM songs WHERE state='playing' AND uri=?", (item.get('uri'),)).fetchone()
+            if self.background_request_hold:
+                held = (self.device, self.meta('gathering'), item.get('uri'))
+                replayed = (previous.get('uri') == held[2] and previous.get('duration_ms')
+                            and previous['duration_ms'] - (previous.get('progress_ms') or 0) <= 15000
+                            and (state.get('progress_ms') or 0) + 15000 < (previous.get('progress_ms') or 0))
+                if row and not owned and not self.idle_ready and not replayed and held == self.background_request_hold:
+                    remaining_ms = (item.get('duration_ms') or 0) - (state.get('progress_ms') or 0)
+                    if state.get('is_playing') and 0 <= remaining_ms <= 10000:
+                        self.next_poll = time.monotonic() + 1
+                    return
+                self.background_request_hold = None
+
             if not (row or owned):
                 self.shuffle_disable_retry = None
             if (row or owned) and actual == self.device:
@@ -615,6 +638,7 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures,
         self.check_soloist_on_session_start()
         self.enabled, self.reason, self.error = True, '', ''
         self.idle_ready = idle
+        self.background_request_hold = None
         self.startup_settle_until = time.monotonic() + 25
         self.upcoming_due = 0
         item = observed.get('item')
@@ -872,6 +896,7 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures,
                 "UPDATE songs SET state='removed',detail='Cleared by host' WHERE state='waiting'"
             ).rowcount
             self.db.execute("INSERT OR REPLACE INTO room_meta VALUES('next_request','null')")
+        self.background_request_hold = None
         warning = ''
         if stop_track:
             self.stop_session_handoff()
@@ -1294,9 +1319,16 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures,
             return handled
         if route == '/api/request':
             self.limit(('submit', sid), 60 if self.sessions.get(sid, {}).get('host') else 30)
+            timing = body.get('finish_background')
+            if timing is not None and type(timing) is not bool:
+                raise f.Failure('Choose whether to let the current track finish.')
             result = self.submit(sid, body.get('uri'), body.get('approved_limit'))
             if result is not None:
                 return result
+            if timing is not None:
+                current = self.request_timing_track()
+                if current and current == body.get('background_uri'):
+                    self.background_request_hold = (self.device, self.meta('gathering'), current) if timing else None
         elif route == '/api/vote':
             self.limit(('vote', sid), 30)
             self.vote(sid, int(body['id']))
@@ -1695,7 +1727,7 @@ def handler(app):
                         elif parsed.path == '/api/state':
                             payload = {'csrf': session['csrf'], 'host': session['host'], 'now': app.now,
                                        'queue': app.queue(sid), 'accepting': app.accepting, 'enabled': app.enabled,
-                                       'error': app.error, 'updated': app.updated, 'handoff': app.health(), **app.room_state(sid)}
+                                       'error': app.error, 'updated': app.updated, 'handoff': app.health(), 'request_timing_track': app.request_timing_track(), **app.room_state(sid)}
                             if not session['host']:
                                 payload['error'] = ''
                                 for field in ('reason','error','recovery','background_message'):

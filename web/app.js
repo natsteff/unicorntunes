@@ -4,11 +4,26 @@ const $=id=>document.getElementById(id);
 const submitted=new Set();let toastTimer;
 function notify(text){const toast=$('toast'), dialog=[...document.querySelectorAll('dialog:modal')].at(-1);(dialog||$('toast-home')).append(toast);toast.textContent=text;$('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>{$('toast').hidden=true;},6000);}
 function updateRequestButtons(){for(const b of document.querySelectorAll('[data-request-uri]')){const added=submitted.has(b.dataset.requestUri)||(state.queue||[]).some(s=>s.uri===b.dataset.requestUri)||state.now?.uri===b.dataset.requestUri;if(b.dataset.sending!=='true'){b.disabled=added;b.textContent=added?'✓ Requested':'+ Request';}}}
-function requestButton(song){const b=el('button','+ Request','secondary');b.dataset.requestUri=song.uri;b.onclick=async()=>{if(typeof prepareRequest==='function'&&!await prepareRequest())return;b.dataset.sending='true';b.disabled=true;b.textContent='Adding…';try{let result=await api('/api/request',{uri:song.uri});
+function chooseRequestTiming(){
+    const uri=state.request_timing_track;
+    if(!uri)return Promise.resolve({});
+    const dialog=$('request-timing-dialog');
+    if(dialog.open)return Promise.resolve(null);
+    dialog.returnValue='cancel';
+    $('request-timing-track').textContent=state.now?.name||'Background music is playing.';
+    return new Promise(resolve=>{
+        dialog.addEventListener('close',()=>{
+            const choice=dialog.returnValue;
+            resolve(choice==='now'||choice==='finish'?{background_uri:uri,finish_background:choice==='finish'}:null);
+        },{once:true});
+        dialog.showModal();
+    });
+}
+function requestButton(song){const b=el('button','+ Request','secondary');b.dataset.requestUri=song.uri;b.onclick=async()=>{if(typeof prepareRequest==='function'&&!await prepareRequest())return;b.dataset.sending='true';b.disabled=true;b.textContent='Adding…';try{const timing=await chooseRequestTiming();if(!timing)return;const request={uri:song.uri,...timing};let result=await api('/api/request',request);
 while(result.confirmation){
     const approval=result.confirmation;
     if(!confirm('Are you being a greedy host? You have '+approval.count+' waiting requests and the limit is '+approval.limit+'. Add this track anyway?')){b.textContent='+ Request';return;}
-    result=await api('/api/request',{uri:song.uri,approved_limit:approval});
+    result=await api('/api/request',{...request,approved_limit:approval});
 }
 submitted.add(song.uri);b.textContent='✓ Requested';notify(song.name+' added to the UnicornTunes queue.');await refresh();}catch(e){message(e.message);notify(e.message);await refresh();}finally{delete b.dataset.sending;updateRequestButtons();}};return b;}
 const protectedAction=fn=>async()=>{try{await fn();}catch(e){message(e.message);notify(e.message);}};
@@ -276,7 +291,7 @@ function mountGuestSearch(){
     if(mobile){
         $('guest-search-dialog').close();
         headerControls.before($('copy-headline'));
-        headerControls.querySelector('.header-actions').after($('mobile-request-status'));
+        $('guest-greeting').append($('mobile-request-status'));
         $('room-toolbar').before($('message'),guestIntro,searchSection);
         mobileFilters.querySelector('summary').textContent='Advanced Search';
         mobileFilters.querySelector('summary').after(...mobileFilterFields.map(({field})=>field));

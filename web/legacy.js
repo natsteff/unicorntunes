@@ -3,7 +3,7 @@
     'use strict';
     var state = null, csrf = '', online = false, polling = false, changing = false;
     var searching = false, results = [], offset = 0, searchText = '', searchSource = 'all';
-    var more = false, searchGeneration = 0, kiosk;
+    var more = false, searchGeneration = 0, kiosk, requestChoice;
     kiosk = window.createKioskSession({
         isBusy: function () { return changing || searching || polling; },
         reset: function (done) {
@@ -12,6 +12,7 @@
         },
         onReset: function () {
             setWifiCode(false);
+            closeRequestChoice();
             searchGeneration += 1; results = []; more = false; offset = 0;
             $('guest-input').value = ''; $('query').value = ''; $('source').value = 'all';
             $('name-form').hidden = true; $('search-status').textContent = ''; $('pages').hidden = true;
@@ -88,6 +89,25 @@
         for (i = 0; i < state.queue.length; i += 1) { if (state.queue[i].uri === uri) { return true; } }
         return false;
     }
+    function closeRequestChoice() {
+        requestChoice = null; $('request-timing').hidden = true;
+    }
+    function offerRequest(song) {
+        if (!state.request_timing_track) { mutation('/api/request', {uri: song.uri}); return; }
+        requestChoice = {uri: song.uri, background_uri: state.request_timing_track};
+        $('request-timing').hidden = false;
+        $('request-play-now').focus();
+    }
+    function sendChosenRequest(finish) {
+        if (!requestChoice) { return; }
+        var body = requestChoice;
+        closeRequestChoice();
+        body.finish_background = finish;
+        mutation('/api/request', body);
+    }
+    $('request-play-now').onclick = function () { sendChosenRequest(false); };
+    $('request-finish-track').onclick = function () { sendChosenRequest(true); };
+    $('request-timing-cancel').onclick = closeRequestChoice;
     function renderResults() {
         clear($('results'));
         var i;
@@ -95,7 +115,7 @@
             (function (song) {
                 var row = details(song), added = requested(song.uri);
                 row.appendChild(action(added ? 'Already requested' : 'Request', added || !state || !state.accepting, function () {
-                    mutation('/api/request', {uri: song.uri});
+                    offerRequest(song);
                 })); $('results').appendChild(row);
             }(results[i]));
         }

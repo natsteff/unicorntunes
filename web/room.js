@@ -115,7 +115,11 @@ function renderKioskLayout(){
     const visibility=state.guest_controls||{};
     const context=$('kiosk-context-name');
     const theme=$('theme-name').textContent.trim();
-    context.textContent=(!$('theme-banner').hidden&&theme)||state.welcome_headline||'UnicornTunes';
+    if(!$('theme-banner').hidden&&theme){
+        context.textContent=theme;
+    }else{
+        renderHeadline(context,state.welcome_headline||'UnicornTunes',state.headline_accent);
+    }
     const intake=$('kiosk-intake-status');
     intake.textContent=state.accepting?'Requests open':'Requests paused';
     intake.classList.toggle('requests-open',state.accepting);
@@ -205,7 +209,7 @@ function renderGuestGreeting(){
     intake.textContent=state.accepting?'Requests open':'Requests paused';
     intake.classList.toggle('requests-open',state.accepting);
     $('guest-search-jump').hidden=!guest||mobile||state.guest_controls?.search===false;
-    $('guest-greeting-name').textContent=name?'Hi, '+name+' ·':'';
+    $('guest-greeting-name').textContent=name?'Hi, '+name+(mobile?'':' ·'):'';
     $('edit-guest-name').textContent=name?'Edit name':'Add your name';
     guestIntro.hidden=!guest&&$('copy-headline').hidden;
     if(guest){
