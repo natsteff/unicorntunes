@@ -266,15 +266,39 @@
 }
 
 .mobile-browse-icon, .mobile-local-label, .mobile-search-heading, .mobile-search-guidance { display: none; }
-.mobile-guest > header { padding: 10px 16px; }
-.mobile-guest > main { padding: 14px 16px 24px; }
+.mobile-guest > header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 4px 12px;
+  padding: 10px 16px;
+}
+.mobile-guest > header .brand { grid-column: 1; grid-row: 1; justify-self: start; }
+.mobile-guest > header .header-controls {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  align-self: center;
+}
+.mobile-guest > header #copy-headline {
+  grid-column: 1;
+  grid-row: 2;
+  margin: 0;
+  font-size: clamp(19px, 5.6vw, 28px);
+  line-height: 1.1;
+  overflow-wrap: anywhere;
+}
+.mobile-guest > header #copy-headline br { display: none; }
+.mobile-guest > main { padding: 6px 16px 24px; }
 .mobile-guest header .brand-logo { width: clamp(105px, 32vw, 150px); height: auto; }
 .mobile-guest header .tag, .mobile-guest header .live { display: none; }
 .mobile-guest #show-qr, .mobile-guest #edit-guest-name { min-height: 44px; }
-.mobile-guest .intro { border-bottom: 1px solid #383838; margin-bottom: 18px; }
-.mobile-guest .intro h1 { font-size: clamp(24px, 6vw, 36px); line-height: 1.1; }
-.mobile-guest .intro h1 br { display: none; }
-.mobile-guest #mobile-request-status { color: #ffb092; }
+.mobile-guest .intro { margin: 0; padding: 0; }
+.mobile-guest .intro #guest-greeting { margin: 0 0 4px; }
+.mobile-guest #mobile-request-status { margin: 0; font-size: 12px; color: #ffb092; }
 .mobile-guest #mobile-request-status.requests-open { color: #a9dfa4; }
 .mobile-guest #mobile-request-status::before { content: '●'; margin-inline-end: 6px; }
 .mobile-guest #guest-search-section { margin-bottom: 14px; scroll-margin-top: 12px; }
@@ -309,7 +333,14 @@
   text-align: start;
   white-space: normal;
 }
-.mobile-guest .mobile-browse-icon { display: block; width: 24px; height: 24px; flex: 0 0 24px; }
+.mobile-guest .mobile-browse-icon { display: block; width: 28px; height: 28px; flex: 0 0 28px; }
+.mobile-guest #open-top-forty .mobile-browse-icon { width: 34px; height: 34px; flex-basis: 34px; }
+.display-mode .kiosk-browse-cards .mobile-browse-icon {
+  display: block;
+  width: clamp(28px, 3vw, 54px);
+  height: auto;
+}
+#searchinfo:empty { display: none; }
 .mobile-guest .mobile-local-label { display: inline; }
 .mobile-guest .desktop-local-label { display: none; }
 .mobile-guest .guest-now .now-track { grid-template-columns: 56px minmax(0, 1fr); }

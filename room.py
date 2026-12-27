@@ -103,17 +103,14 @@ def timeline_settings(value, data, enabled_voices, previous_entries, library, fi
 
 
 COPY = {
-    'tagline': "THE ROOM'S SOUNDTRACK", 'eyebrow': 'GOOD COMPANY. GREAT MUSIC.',
+    'tagline': "THE ROOM'S SOUNDTRACK",
     'headline': 'What should we play next?',
-    'description': 'Find your favorite. Make a request. Give a good song a little lift.',
     'footer': 'One room. Everyone gets a say.'}
 PRESETS = {
     'tagline': ["THE ROOM'S SOUNDTRACK", 'YOUR PEOPLE. YOUR SOUNDTRACK.', 'POWERED BY GOOD TASTE. MOSTLY.', 'THE SOUND OF HANGING OUT.'],
-    'eyebrow': ['GOOD COMPANY. GREAT MUSIC.', 'GOOD FRIENDS. LOUD OPINIONS.', 'BRING YOUR PEOPLE. PICK YOUR MUSIC.', 'EVERY GATHERING NEEDS A SOUNDTRACK.'],
     'headline': ['What should we play next?', 'What’s your pick?', 'Your turn. What’s next?', 'Got a song in mind?'],
-    'description': [COPY['description'], 'Request a song. Vote for your favorites. Shape the soundtrack.', 'Pick a track. Back a favorite. Keep the music going.', 'Find your song. Get it in the queue.'],
     'footer': [COPY['footer'], 'A little your taste. A little everyone else’s.', 'Everyone brings something to the mix.', 'The best nights have a little of everyone in them.']}
-DEFAULTS = {'copy': COPY, 'hide_eyebrow': False, 'fair_queue': True, 'theme': '', 'theme_searches': [], 'headline_accent': '',
+DEFAULTS = {'copy': COPY, 'fair_queue': True, 'theme': '', 'theme_searches': [], 'headline_accent': '',
             'block_explicit': False, 'max_minutes': 0, 'blocked_tracks': [], 'blocked_artists': [],
             'repeat_minutes': 0, 'waiting_limit': None, 'locations': {}, 'timezone': 'America/Chicago'}
 
@@ -197,12 +194,16 @@ class RoomFeatures(RequestHistory):
         saved = f.load(path) if path.exists() else {}
         self.room = copy.deepcopy(DEFAULTS)
         self.room.update({k: v for k, v in saved.items() if k in DEFAULTS})
-        self.room['copy'] = dict(COPY, **saved.get('copy', {}))
+        saved_copy = saved.get('copy', {})
+        self.room['copy'] = {key: saved_copy.get(key, default) for key, default in COPY.items()}
         if self.device and not self.meta('player_welcome_migrated'):
-            legacy = self.room['copy']['eyebrow']
-            if self.room['hide_eyebrow'] or legacy != COPY['eyebrow']:
+            # Preserve player welcomes from releases that stored them as an eyebrow.
+            legacy_default = 'GOOD COMPANY. GREAT MUSIC.'
+            legacy = saved_copy.get('eyebrow', legacy_default)
+            hide_legacy = saved.get('hide_eyebrow', False)
+            if hide_legacy or legacy != legacy_default:
                 welcomes = self.meta('player_welcomes', {})
-                welcomes.setdefault(self.device, '' if self.room['hide_eyebrow'] else legacy.strip())
+                welcomes.setdefault(self.device, '' if hide_legacy else legacy.strip())
                 self.set_meta('player_welcomes', welcomes)
             self.set_meta('player_welcome_migrated', True)
         if not self.meta('gathering'):
@@ -970,9 +971,8 @@ class RoomFeatures(RequestHistory):
             proposal = copy.deepcopy(self.room)
             if body.get('defaults'):
                 proposal['copy'] = dict(COPY)
-                proposal['hide_eyebrow'] = False
                 proposal['headline_accent'] = ''
-            for key in ('hide_eyebrow', 'fair_queue', 'block_explicit'):
+            for key in ('fair_queue', 'block_explicit'):
                 if key in body:
                     if not isinstance(body[key], bool):
                         raise f.Failure('Invalid switch setting.')

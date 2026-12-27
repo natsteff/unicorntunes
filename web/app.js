@@ -105,7 +105,7 @@ function resetSearchResults(){
     searchGeneration++;
     $('results').replaceChildren();
     $('pages').hidden=true;
-    $('searchinfo').textContent='The whole catalog, one good idea at a time.';
+    $('searchinfo').textContent='';
 }
 let resultStride=20, continueCatalogPage=false;
 async function search(){
@@ -251,6 +251,12 @@ const statsButton=$('open-stats'), statsPosition=document.createComment('Room st
 statsButton.before(statsPosition);
 
 const mobileGuestQuery=matchMedia('(max-width: 700px)');
+const guestIntro=$('copy-headline').parentElement;
+const headlinePosition=document.createComment('Guest headline position');
+$('copy-headline').before(headlinePosition);
+const requestStatusPosition=document.createComment('Guest request status position');
+$('mobile-request-status').before(requestStatusPosition);
+const headerControls=document.querySelector('header .header-controls');
 const messagePosition=document.createComment('Guest status position');
 $('message').before(messagePosition);
 const mobileFilters=searchSection.querySelector('.search-options');
@@ -269,12 +275,16 @@ function mountGuestSearch(){
     document.body.classList.toggle('mobile-guest',mobile);
     if(mobile){
         $('guest-search-dialog').close();
-        $('room-toolbar').before($('message'),searchSection);
+        headerControls.before($('copy-headline'));
+        headerControls.querySelector('.header-actions').after($('mobile-request-status'));
+        $('room-toolbar').before($('message'),guestIntro,searchSection);
         mobileFilters.querySelector('summary').textContent='Advanced Search';
         mobileFilters.querySelector('summary').after(...mobileFilterFields.map(({field})=>field));
     }else if(location.pathname!=='/display'){
         $('guest-search-dialog').append(searchSection);
         messagePosition.after($('message'));
+        headlinePosition.after($('copy-headline'));
+        requestStatusPosition.after($('mobile-request-status'));
         for(const {field,position} of mobileFilterFields)position.after(field);
         mobileFilters.querySelector('summary').textContent='Advanced Search Options';
     }
