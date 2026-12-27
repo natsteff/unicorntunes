@@ -86,7 +86,7 @@ Waiting requests take priority over background music. Once the last request ends
 
 ### Request and Wi-Fi QR codes
 
-The guest kiosk header has **Request from your phone** for the guest page. Configure a network under **UnicornTunes settings → Wi-Fi QR code** to show **Wi-Fi QR Code** on the Guest Page, Host Desk, and kiosks. It also appears inside the ShopDesk mini player’s expanded panel. You can customize the popup title and instructions there. Visitors who can see the code can join the configured network.
+The guest kiosk header has **Request from your phone** for the guest page. Configure a network under **UnicornTunes settings → Wi-Fi QR code** to show **Wi-Fi QR Code** in the Guest Page and Host Desk QR picker and as a separate button in the kiosk header. It also appears inside the ShopDesk mini player’s expanded panel. You can customize the popup title and instructions there. Visitors who can see the code can join the configured network.
 
 ### ShopDesk mini player
 
@@ -114,7 +114,7 @@ Use **Player settings → Announcements** to upload MP3s to the shared library. 
 
 ## Share and listen
 
-- **QR Code** on Host Desk offers **Guest Page** and **Host Desk**. The Host Desk link still requires host sign-in. The Guest Page button opens the guest QR directly.
+- **QR Codes** lets guests choose **Request from your phone** or **Wi-Fi QR Code** when Wi-Fi is configured. Host Desk also offers its own QR link, which requires host sign-in.
 - **Setup & troubleshooting → Generate QR Code Flyer** downloads a color or black-and-white PDF with the guest URL and joining instructions. Print at actual size and trim to **5 inches wide by 8.5 inches tall**.
 - Add the Guest Page or Host Desk to your phone's Home Screen. While signed in as host, use the UnicornTunes logo to switch between pages. The Home Screen app checks for updated frontend files when you bring it back to the foreground.
 - Open `/display` directly for the **Guest kiosk** with larger controls and a guest QR. Use `/legacy` for **Guest kiosk for older iPads**. Find both URLs under **Setup & troubleshooting → Guest kiosk**. Both offer **Next guest** and reset the visitor after two idle minutes while retaining submitted requests and votes. Legacy iPad compatibility still needs on-device verification.

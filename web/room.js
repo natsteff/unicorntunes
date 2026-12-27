@@ -4,6 +4,7 @@ if(displayMode)document.body.classList.add('display-mode');
 let nameResolve=null,configBuilt=false,configGathering=null,statsData=null;
 const announcedRequests=new Set();
 if(displayMode){
+    mountKioskLayout();
     let blocked=false;
     const block=()=>{
         if(!blocked){
@@ -25,6 +26,9 @@ if(displayMode){
         reset:done=>api('/api/guest/switch',{kiosk:true}).then(()=>done()).catch(error=>done(error.message)),
         onReset:()=>{
             block();submitted.clear();announcedRequests.clear();offset=0;searchParams=null;
+            resetSearchResults();
+            $('kiosk-filters').open=false;
+            $('kiosk-more').open=false;
             for(const id of ['query','search-title','search-artist','search-album','search-year','guest-input'])$(id).value='';
             $('search-source').value='all';$('search-exact').checked=false;
             for(const id of ['results','queue','now','stats-content','playlist-content','favorite-tracks'])$(id).replaceChildren();
@@ -34,13 +38,93 @@ if(displayMode){
             document.activeElement?.blur();$('kiosk-current').textContent='Preparing Kiosk User…';
             message('Preparing the kiosk for the next guest…');
         },
-        onReady:()=>{message('Ready. No name needed. The kiosk resets after two minutes without activity.');refresh();},
+        onReady:()=>{message('');refresh();},
         onError:error=>{message(error+' Reconnecting before accepting another request.');refresh();}
     });
     $('kiosk-next').hidden=false;$('kiosk-current').hidden=false;
     $('kiosk-next').onclick=()=>window.kioskSession.next();
     $('name-dialog').querySelector('.muted').textContent='Skip to continue as Kiosk User.';
     block();
+}
+
+function mountKioskLayout(){
+    const searchSection=$('guest-search-section'), layout=searchSection.closest('.layout');
+    const requestPane=el('section',undefined,'kiosk-request-pane');
+    const scrollPane=el('div',undefined,'kiosk-request-scroll');
+    requestPane.setAttribute('aria-label','Request music');
+    searchSection.before(requestPane);
+    requestPane.append($('message'),scrollPane);
+    const heading=searchSection.querySelector('h2');
+    heading.textContent='What would you like to hear?';
+    searchSection.querySelector('.sectionhead > span').hidden=true;
+    const searchForm=$('search');
+    const guidance=searchForm.querySelector('p');
+    guidance.textContent='Search for a song or artist, then tap Request. No name needed.';
+    searchForm.before(guidance);
+    $('query').placeholder='Enter a song or artist';
+
+    const filters=el('details');
+    filters.id='kiosk-filters';
+    filters.append(el('summary','Filters','secondary'));
+    filters.append(searchForm.querySelector('.quick-search-filters'),
+        searchForm.querySelector('.search-source'), searchForm.querySelector('.search-options'),
+        searchSection.querySelector('label[for="search-limit"]'));
+    searchForm.append(filters);
+    const clearSearch=el('button','Clear search','secondary kiosk-clear-search');
+    clearSearch.type='button';
+    clearSearch.onclick=()=>{
+        searchParams=null;
+        offset=0;
+        searchForm.reset();
+        $('search-limit').value='20';
+        resetSearchResults();
+        $('query').focus();
+    };
+    $('searchinfo').before(clearSearch);
+
+    const browse=el('section',undefined,'kiosk-browse');
+    const cards=el('div',undefined,'kiosk-browse-cards');
+    browse.append(el('h3','Browse music'),cards);
+    for(const [id,title,description] of [
+        ['open-favorites','House Favorites','Explore the host’s favorites'],
+        ['open-playlists','Playlists','Browse the host’s playlists'],
+        ['browse-local','Local Music','Browse the local music library']
+    ]){
+        const action=$(id);
+        action.replaceChildren(el('strong',title),el('span',description));
+        cards.append(action);
+    }
+    scrollPane.append(searchSection,browse);
+    const toolbar=$('room-toolbar');
+    const guestStatus=el('div',undefined,'kiosk-guest-status');
+    guestStatus.append($('kiosk-current'),el('small','Name optional · Resets after two minutes of inactivity'));
+    const more=el('details');
+    more.id='kiosk-more';
+    more.append(el('summary','More','secondary'),$('open-stats'));
+    toolbar.prepend(guestStatus);
+    toolbar.append(more);
+    requestPane.append(toolbar);
+
+    const context=el('div',undefined,'kiosk-context');
+    const name=el('strong','UnicornTunes'), status=el('span');
+    name.id='kiosk-context-name';
+    status.id='kiosk-intake-status';
+    context.append(name,status);
+    document.querySelector('header .brand').after(context);
+    layout.querySelector('aside').prepend($('playback-health'));
+}
+
+function renderKioskLayout(){
+    const visibility=state.guest_controls||{};
+    const context=$('kiosk-context-name');
+    const theme=$('theme-name').textContent.trim();
+    context.textContent=(!$('theme-banner').hidden&&theme)||state.welcome_headline||'UnicornTunes';
+    const intake=$('kiosk-intake-status');
+    intake.textContent=state.accepting?'Requests open':'Requests paused';
+    intake.classList.toggle('requests-open',state.accepting);
+    $('kiosk-current').textContent='Requesting as: '+state.profile.name;
+    $('kiosk-more').hidden=visibility.stats===false;
+    $('search').hidden=visibility.search===false&&visibility.local_files===false;
 }
 
 let hostInstallOffered=false;
@@ -269,7 +353,7 @@ function renderGatheringGuestControls(){
     if(displayMode)$('guest-search-section').hidden=visibility.search===false&&visibility.local_files===false;
     $('theme-searches').hidden=visibility.search===false;
 }
-function renderRoom(){if(!state.room)return;renderQueueHelp();const favoriteHelp=$('favorite-host-help');if(favoriteHelp)favoriteHelp.hidden=!state.host;if(displayMode)$('kiosk-current').textContent='Current guest: '+state.profile.name;$('queue-policy').textContent=state.room.fair_queue?'Your first request each gathering gets a protected turn. Every third pick goes to the oldest waiting request. The next request is locked.':'Votes order waiting requests. The next selected request and songs handed to Spotify stay locked.';for(const song of state.queue){if(song.mine&&song.protected&&!announcedRequests.has(song.id)&&!displayMode){announcedRequests.add(song.id);notify(song.name+' is the next protected request. Spotify tracks may still play ahead of it.');}}renderCopy();renderGuestGreeting();$('guest-name').textContent=displayMode?(state.profile.named?'Change your name':'Add your name (optional)'):(state.profile.named?state.profile.name:'Set your name');if(!displayMode&&location.pathname!='/host'&&!state.profile.named&&!$('install-dialog').open&&!$('name-dialog').open)askName();renderGatheringDetails(state.room);renderGatheringGuestControls();const health=state.handoff;const parts=[health.status,state.accepting?'Requests open':'Requests paused'];if(health.idle)parts.push('Player idle · ready for the next request');else if(!health.player_active)parts.push('No active Spotify player');if(state.host&&health.recovery)parts.push(health.recovery);if(health.stale)parts.push('Playback status is stale');if(health.status==='Needs attention')parts.push(state.host&&location.pathname==='/host'?health.reason:'Requests are waiting for the host to resume playback.');if(state.now&&!state.now.playing&&!health.idle)parts.push('Playback paused');$('playback-health').textContent=parts.join(' · ');$('playback-health').classList.toggle('health-alert',health.stale||health.status==='Needs attention');const upcoming=state.spotify_upcoming;if(!state.background){$('spotify-age').textContent='Background track order will appear when background music resumes.';renderUpcomingTracks([]);}else{$('spotify-age').textContent=upcoming.error?('Spotify queue unavailable: '+upcoming.error):(upcoming.updated?'Updated '+new Date(upcoming.updated*1000).toLocaleTimeString()+' · refreshes about every 30 seconds':'Waiting for Spotify queue snapshot.');if(upcoming.warning)$('spotify-age').textContent+=' · '+upcoming.warning;renderUpcomingTracks(upcoming.items);if(upcoming.updated&&!upcoming.items.length&&!upcoming.error&&!upcoming.warning)$('spotify-tracks').append(el('p','Spotify reports no upcoming tracks.','muted'));}if(state.now?.requested_by)$('now').append(el('p','Requested by '+state.now.requested_by));if(state.now?.playing&&state.background)$('now').append(el('p',location.pathname!=='/host'&&state.guest_controls&&Object.values(state.guest_controls).every(value=>value===false)?'Background music.':'Background music · make a request to join the mix.'));else if(health.idle&&state.now)$('now').append(el('p','Playback finished. The next request will start the music.'));if(state.play_id&&state.now?.playing){const reactions=el('div',undefined,'reactions');const count=state.reactions.reduce((sum,x)=>sum+x.count,0);const playId=state.play_id;const b=el('button',(state.liked?'♥ Liked':'♥ Like this song')+' · '+count,state.liked?'voted':'secondary');b.setAttribute('aria-pressed',String(!!state.liked));b.disabled=!!state.liked;b.onclick=protectedAction(async()=>{await api('/api/react',{reaction:'like',play:playId});await refresh();});reactions.append(b,el('small','Likes appreciate this song; queue upvotes choose what plays next.','muted'));$('now').append(reactions);}if(state.host&&location.pathname==='/host'&&(!configBuilt||configGathering!==state.gathering)){buildHostConfig();configBuilt=true;configGathering=state.gathering;}if(!state.host){configBuilt=false;$('room-host-tools').replaceChildren();}}
+function renderRoom(){if(!state.room)return;renderQueueHelp();const favoriteHelp=$('favorite-host-help');if(favoriteHelp)favoriteHelp.hidden=!state.host;if(displayMode)$('kiosk-current').textContent='Current guest: '+state.profile.name;$('queue-policy').textContent=state.room.fair_queue?'Your first request each gathering gets a protected turn. Every third pick goes to the oldest waiting request. The next request is locked.':'Votes order waiting requests. The next selected request and songs handed to Spotify stay locked.';for(const song of state.queue){if(song.mine&&song.protected&&!announcedRequests.has(song.id)&&!displayMode){announcedRequests.add(song.id);notify(song.name+' is the next protected request. Spotify tracks may still play ahead of it.');}}renderCopy();renderGuestGreeting();$('guest-name').textContent=displayMode?(state.profile.named?'Change your name':'Add your name (optional)'):(state.profile.named?state.profile.name:'Set your name');if(!displayMode&&location.pathname!='/host'&&!state.profile.named&&!$('install-dialog').open&&!$('name-dialog').open)askName();renderGatheringDetails(state.room);renderGatheringGuestControls();if(displayMode)renderKioskLayout();const health=state.handoff;const parts=[health.status,state.accepting?'Requests open':'Requests paused'];if(health.idle)parts.push('Player idle · ready for the next request');else if(!health.player_active)parts.push('No active Spotify player');if(state.host&&health.recovery)parts.push(health.recovery);if(health.stale)parts.push('Playback status is stale');if(health.status==='Needs attention')parts.push(state.host&&location.pathname==='/host'?health.reason:'Requests are waiting for the host to resume playback.');if(state.now&&!state.now.playing&&!health.idle)parts.push('Playback paused');$('playback-health').textContent=parts.join(' · ');$('playback-health').classList.toggle('health-alert',health.stale||health.status==='Needs attention');const upcoming=state.spotify_upcoming;if(!state.background){$('spotify-age').textContent='Background track order will appear when background music resumes.';renderUpcomingTracks([]);}else{$('spotify-age').textContent=upcoming.error?('Spotify queue unavailable: '+upcoming.error):(upcoming.updated?'Updated '+new Date(upcoming.updated*1000).toLocaleTimeString()+' · refreshes about every 30 seconds':'Waiting for Spotify queue snapshot.');if(upcoming.warning)$('spotify-age').textContent+=' · '+upcoming.warning;renderUpcomingTracks(upcoming.items);if(upcoming.updated&&!upcoming.items.length&&!upcoming.error&&!upcoming.warning)$('spotify-tracks').append(el('p','Spotify reports no upcoming tracks.','muted'));}if(state.now?.requested_by)$('now').append(el('p','Requested by '+state.now.requested_by));if(state.now?.playing&&state.background)$('now').append(el('p',location.pathname!=='/host'&&state.guest_controls&&Object.values(state.guest_controls).every(value=>value===false)?'Background music.':'Background music · make a request to join the mix.'));else if(health.idle&&state.now)$('now').append(el('p','Playback finished. The next request will start the music.'));if(state.play_id&&state.now?.playing){const reactions=el('div',undefined,'reactions');const count=state.reactions.reduce((sum,x)=>sum+x.count,0);const playId=state.play_id;const b=el('button',(state.liked?'♥ Liked':'♥ Like this song')+' · '+count,state.liked?'voted':'secondary');b.setAttribute('aria-pressed',String(!!state.liked));b.disabled=!!state.liked;b.onclick=protectedAction(async()=>{await api('/api/react',{reaction:'like',play:playId});await refresh();});reactions.append(b,el('small','Likes appreciate this song; queue upvotes choose what plays next.','muted'));$('now').append(reactions);}if(state.host&&location.pathname==='/host'&&(!configBuilt||configGathering!==state.gathering)){buildHostConfig();configBuilt=true;configGathering=state.gathering;}if(!state.host){configBuilt=false;$('room-host-tools').replaceChildren();}}
 function field(grid,label,id,type='text',value=''){const wrap=el('label',label);const input=el(type==='textarea'?'textarea':'input');input.id=id;input.name=id;input.autocomplete='off';if(type!=='textarea')input.type=type;if(type==='number'){input.min='0';input.max='1440';input.step='1';}if(type==='checkbox')input.checked=Boolean(value);else input.value=value;wrap.append(input);grid.append(wrap);return input;}
 function gatheringRuleFields(grid,prefix,rules){
     const controls={};

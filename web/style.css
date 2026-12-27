@@ -130,3 +130,145 @@
 .queue-flow li + li::before { content: "↓"; position: absolute; inset: auto 0 calc(100% + .1rem); }
 
 .display-mode .header-actions { flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+
+/* ShopDesk Party Mode guest kiosk. */
+.display-mode {
+  background: #0c0d0e;
+  font-size: clamp(16px, 1.18vw, 22px);
+}
+.display-mode > header, .display-mode > main {
+  width: 100%;
+  max-width: none;
+  padding-inline: clamp(16px, 2vw, 40px);
+}
+.display-mode > header {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding-block: 12px;
+}
+.display-mode .brand-logo { width: clamp(100px, 12vw, 230px); height: auto; }
+.display-mode .tag, .display-mode .header-actions .live, .display-mode .intro { display: none; }
+.display-mode .header-controls { margin-inline-start: auto; }
+.display-mode .kiosk-context { flex: 1; min-width: 0; }
+.display-mode .kiosk-context strong {
+  display: block;
+  font-size: clamp(20px, 2vw, 38px);
+  overflow-wrap: anywhere;
+}
+.display-mode .kiosk-context span { color: #ffb092; }
+.display-mode .kiosk-context .requests-open { color: #a9dfa4; }
+.display-mode > main { padding-block: 14px 6px; }
+.display-mode .layout {
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  align-items: stretch;
+  gap: clamp(12px, 1.35vw, 28px);
+}
+.display-mode .kiosk-request-pane, .display-mode .layout > aside {
+  min-width: 0;
+  padding: clamp(14px, 1.6vw, 32px);
+  background: #171819;
+  border: 1px solid #3c3d3f;
+  border-radius: 16px;
+}
+.display-mode .kiosk-request-pane {
+  display: flex;
+  flex-direction: column;
+}
+.display-mode .kiosk-request-scroll { min-height: 0; }
+.display-mode .kiosk-request-pane h2 {
+  margin: 0;
+  font-size: clamp(26px, 2.45vw, 48px);
+  line-height: 1.1;
+}
+.display-mode .kiosk-request-pane .sectionhead { margin-bottom: 12px; }
+.display-mode .kiosk-request-pane .discover > p.muted { margin-block: 0 16px; }
+.display-mode .muted, .display-mode #now p, .display-mode .songinfo p,
+.display-mode #searchinfo, .display-mode .kiosk-guest-status small {
+  font-size: clamp(15px, 1.1vw, 21px);
+  color: #c7c8ca;
+}
+.display-mode .header-actions button, .display-mode .layout button,
+.display-mode .kiosk-request-pane summary, .display-mode dialog button {
+  min-height: clamp(48px, 3.1vw, 64px);
+  font-size: clamp(15px, 1.1vw, 21px);
+  white-space: normal;
+}
+.display-mode .searchbar { border-color: #747578; padding: 5px; }
+.display-mode .searchbar input { font-size: clamp(19px, 1.6vw, 32px); }
+.display-mode .searchbar input::placeholder { font-size: inherit; }
+.display-mode #kiosk-filters { margin: 12px 0 16px; }
+.display-mode .kiosk-request-pane summary {
+  display: inline-flex;
+  align-items: center;
+  padding: 8px 14px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.display-mode #kiosk-filters[open] > summary { margin-bottom: 12px; }
+.display-mode .kiosk-clear-search { display: none; }
+.display-mode.kiosk-searching .kiosk-clear-search { display: inline-block; margin-block: 0 8px; }
+.display-mode .kiosk-browse { margin-top: 20px; }
+.display-mode.kiosk-searching .kiosk-browse,
+.display-mode .kiosk-browse:not(:has(.kiosk-browse-cards button:not([hidden]))) { display: none; }
+.display-mode .kiosk-browse h3 { margin: 0 0 12px; font-size: clamp(17px, 1.23vw, 24px); }
+.display-mode .kiosk-browse-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr));
+  gap: clamp(8px, 1vw, 20px);
+}
+.display-mode .kiosk-browse-cards button {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  justify-content: center;
+  min-height: clamp(86px, 8vw, 155px);
+  text-align: start;
+  gap: 6px;
+  border-color: #57585a;
+  background: #222325;
+}
+.display-mode .kiosk-browse-cards strong { font-size: clamp(18px, 1.43vw, 28px); }
+.display-mode .kiosk-browse-cards span { color: #bdbec0; font-weight: 400; }
+.display-mode #room-toolbar {
+  margin: auto 0 0;
+  padding-top: 12px;
+  border-top: 1px solid #414246;
+  align-items: center;
+}
+.display-mode .kiosk-guest-status { margin-inline-end: auto; }
+.display-mode .kiosk-guest-status small { display: block; }
+.display-mode #kiosk-more { position: relative; }
+.display-mode #kiosk-more[open] #open-stats {
+  position: absolute;
+  z-index: 1;
+  bottom: calc(100% + 4px);
+  inset-inline-end: 0;
+  min-width: max-content;
+}
+.display-mode #results .song, .display-mode #queue .song { gap: 10px; padding-block: 10px; }
+.display-mode .songinfo a { font-size: clamp(18px, 1.35vw, 26px); white-space: normal; overflow-wrap: anywhere; }
+.display-mode .song .cover { width: clamp(40px, 3.5vw, 68px); height: auto; aspect-ratio: 1; }
+.display-mode .track-actions { width: clamp(96px, 9vw, 155px); }
+.display-mode .layout > aside { display: block; }
+.display-mode .now { padding: 0 0 16px; background: transparent; border: 0; border-bottom: 1px solid #414246; border-radius: 0; margin-bottom: 16px; }
+.display-mode .now .eyebrow { font-size: clamp(16px, 1.2vw, 24px); letter-spacing: 0; }
+.display-mode #now h2, .display-mode .upnext h2 { font-size: clamp(24px, 1.9vw, 38px); margin-block: 0 4px; }
+.display-mode .now-track { display: flex; gap: 14px; align-items: center; margin-top: 12px; }
+.display-mode .now-track-info { min-width: 0; overflow-wrap: anywhere; }
+.display-mode .now-track .cover { width: clamp(74px, 10vw, 180px); height: auto; aspect-ratio: 1; margin: 0; }
+.display-mode .nowprogress { height: 6px; margin-top: 12px; }
+.display-mode #queue-policy { display: none; }
+.display-mode #playback-health { margin: 0 0 10px; }
+.display-mode footer { margin-top: 12px; padding-block: 9px; }
+@media (min-width: 960px) and (min-height: 680px) {
+  .display-mode { height: 100dvh; display: flex; flex-direction: column; }
+  .display-mode > main { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+  .display-mode .layout { flex: 1; min-height: 0; }
+  .display-mode .kiosk-request-scroll, .display-mode .layout > aside { overflow: auto; }
+  .display-mode .kiosk-request-scroll { flex: 1; padding-bottom: 12px; }
+}
+@media (max-width: 959px) {
+  .display-mode .layout { grid-template-columns: minmax(0, 1fr); }
+  .display-mode .kiosk-request-scroll { padding-bottom: 12px; }
+}

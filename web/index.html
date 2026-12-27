@@ -1,10 +1,10 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="application-name" content="UnicornTunes"><meta name="apple-mobile-web-app-title" content="UnicornTunes"><link rel="manifest" href="/site.webmanifest"><link rel="icon" type="image/png" href="/favicon.png?v=1"><link rel="apple-touch-icon" href="/favicon.png?v=1"><title>UnicornTunes</title><link rel="stylesheet" href="/style.css"><script src="/kiosk.js" defer></script><script src="/host.js" defer></script><script src="/app.js" defer></script><script src="/room.js" defer></script><script src="/playlists.js" defer></script><link rel="stylesheet" href="/room.css"><link rel="stylesheet" href="/host.css"></head>
-<body><header><a id="brand-home" class="brand" href="/"><span class="logo-stack"><img class="brand-logo" src="/foxtunes-logo.png" alt="UnicornTunes"><span id="version"></span></span><span class="tag" id="copy-tagline">THE ROOM'S SOUNDTRACK</span></a><div class="header-controls"><div class="header-actions"><span class="live">● Shared listening</span><button id="host-install" class="secondary" hidden>Add Host Desk to Home Screen</button><button id="show-qr" class="secondary">QR Code</button><button id="show-wifi-qr" type="button" class="secondary" hidden>Wi-Fi QR Code</button></div><a id="host-page-switch" class="header-switch-hint" hidden></a></div></header><dialog id="share-dialog" aria-labelledby="share-title">
+<body><header><a id="brand-home" class="brand" href="/"><span class="logo-stack"><img class="brand-logo" src="/foxtunes-logo.png" alt="UnicornTunes"><span id="version"></span></span><span class="tag" id="copy-tagline">THE ROOM'S SOUNDTRACK</span></a><div class="header-controls"><div class="header-actions"><span class="live">● Shared listening</span><button id="host-install" class="secondary" hidden>Add Host Desk to Home Screen</button><button id="show-qr" class="secondary">QR Codes</button><button id="show-wifi-qr" type="button" class="secondary" hidden>Wi-Fi QR Code</button></div><a id="host-page-switch" class="header-switch-hint" hidden></a></div></header><dialog id="share-dialog" aria-labelledby="share-title">
 <h2 id="share-title">QR Code</h2>
 <div id="share-destinations" hidden>
-<p>Which page should the QR code open?</p>
-<div class="buttons"><button id="share-guest" class="secondary">Guest Page</button><button id="share-host" class="secondary">Host Desk</button></div>
+<p>Choose a QR code.</p>
+<div class="buttons"><button id="share-guest" class="secondary">Request from your phone</button><button id="share-host" class="secondary" hidden>Host Desk</button><button id="share-wifi" class="secondary" hidden>Wi-Fi QR Code</button></div>
 </div>
 <p id="share-status" role="status" hidden></p>
 <div id="share-result" hidden>
@@ -12,6 +12,7 @@
 <img id="qrcode" alt=""><a id="share-url"></a>
 <p id="share-network-hint" class="muted">Connect to the same network as UnicornTunes.</p>
 </div>
+<button id="share-back" type="button" class="secondary" hidden>Choose another code</button>
 <button id="close-share">Close</button>
 </dialog>
 <dialog id="install-dialog" aria-labelledby="install-title" aria-describedby="install-description">
