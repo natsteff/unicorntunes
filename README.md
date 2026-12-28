@@ -18,31 +18,23 @@ The **Docker web host** serves an app-like Guest Page that opens in a phone brow
 
 ## Screenshots
 
-Select any screenshot to view it at full size. The examples use demo tracks, names, and settings.
+Select a screenshot to view it at full size. Screenshots show UnicornTunes v0.8.71 with demo tracks, artwork, names, and settings.
 
-<table>
-  <tr>
-    <td align="center" valign="top"><strong>Guest Page on mobile</strong><br><a href="docs/images/readme/guest-mobile.png"><img src="docs/images/readme/guest-mobile.png" alt="Mobile Guest Page with Now Playing and the shared request queue" width="360"></a></td>
-    <td align="center" valign="top"><strong>House Favorites</strong><br><a href="docs/images/readme/house-favorites-mobile.png"><img src="docs/images/readme/house-favorites-mobile.png" alt="House Favorites with play counts and request buttons" width="360"></a></td>
-  </tr>
-  <tr>
-    <td align="center" valign="top"><strong>Search</strong><br><a href="docs/images/readme/search-mobile.png"><img src="docs/images/readme/search-mobile.png" alt="Song search with filters and request buttons" width="360"></a></td>
-    <td align="center" valign="top"><strong>Playlists</strong><br><a href="docs/images/readme/playlists-mobile.png"><img src="docs/images/readme/playlists-mobile.png" alt="Playlists available to guests" width="360"></a></td>
-  </tr>
-  <tr>
-    <td align="center" valign="top"><strong>Playlist tracks</strong><br><a href="docs/images/readme/playlist-tracks-mobile.png"><img src="docs/images/readme/playlist-tracks-mobile.png" alt="Tracks in a shared playlist with individual request buttons" width="360"></a></td>
-    <td align="center" valign="top"><strong>Room stats · Top 40</strong><br><a href="docs/images/readme/top-40-mobile.png"><img src="docs/images/readme/top-40-mobile.png" alt="Room stats showing the Top 40 played view" width="360"></a></td>
-  </tr>
-  <tr>
-    <td align="center" colspan="2" valign="top"><strong>Guest Page on desktop</strong><br><a href="docs/images/readme/guest-desktop.png"><img src="docs/images/readme/guest-desktop.png" alt="Desktop Guest Page with Now Playing and the request queue" width="740"></a></td>
-  </tr>
-</table>
+### Guest Page on mobile
+
+<a href="docs/images/readme/guest-mobile.png"><img src="docs/images/readme/guest-mobile.png" alt="Mobile Guest Page with inline search, House Favorites, Playlists, Local Music, Top 40, Now Playing, and the shared request queue" width="360"></a>
+
+### Guest Page on desktop
+
+<a href="docs/images/readme/guest-desktop.png"><img src="docs/images/readme/guest-desktop.png" alt="Desktop Guest Page showing the player welcome, music browsing, Now Playing, and guest requests" width="900"></a>
+
+### Guest kiosk
+
+<a href="docs/images/readme/guest-kiosk.png"><img src="docs/images/readme/guest-kiosk.png" alt="Full-width guest kiosk at /display with large browse buttons, a persistent playback and queue pane, and separate guest request and Wi-Fi QR buttons" width="900"></a>
 
 ### Host Desk Playback
 
-<p align="center">
-  <a href="docs/images/readme/host-playback.png"><img src="docs/images/readme/host-playback.png" alt="Host Desk Playback with a running demo session, player selection, and common playback controls" width="900"></a>
-</p>
+<a href="docs/images/readme/host-playback.png"><img src="docs/images/readme/host-playback.png" alt="Host Desk Playback with a running demo session, player selection, and playback controls" width="900"></a>
 
 ## Install
 
@@ -74,8 +66,8 @@ When background music is playing, guests can choose **Play Now** (the default) o
 | **Playback** | Select or move the session, accept guest requests, see playback status, change live guest controls, monitor the **Active Timeline**, play announcements, and manage playback and the request queue. |
 | **Music library** | Preview Spotify playlists, enable selected playlists for guests, browse local files, or open library scan and loudness settings. |
 | **Gathering Setup** | Create, edit, clone, and delete gathering profiles. Set Guest Page visibility and build a Gathering Timeline. |
-| **Player settings** | Set defaults for the selected player, configure audio and local playback, upload shared announcements, set a Player Alias Name, personalize the welcome heading, set request blocklists, and set up that player’s End Session shortcut and NFC tag. |
-| **UnicornTunes settings** | Customize app-wide guest wording, room stats settings, and playlist visibility. |
+| **Player settings** | Set defaults for the selected player, configure audio and local playback, assign Parent and Child library roles, preview and run sync from the Parent, upload shared announcements, set a Player Alias Name, personalize the welcome heading, set request blocklists, and set up that player’s End Session shortcut and NFC tag. |
+| **UnicornTunes settings** | Customize guest wording, including the idle welcome, and manage Wi-Fi QR, room stats, and playlist settings. |
 | **Setup & troubleshooting** | Connect Spotify, check the player, download diagnostics, or generate a QR flyer. |
 
 **Stop handoff** leaves current music playing. **Pause playback** also pauses the audio. **Resume playback** resumes audio. Use **Start session** to enable automatic request handoff again. **End Session** stops handoff, clears remaining requests, and resets the gathering. It works while a session is running or stopped. On standard Spotify Connect players it stops playback and leaves the device powered on. For a linked player that supports graceful shutdown, leave **Shut down player after ending session** checked to shut it down, or uncheck it to leave the player on. See [graceful shutdown setup](SOLOIST_DEVICE_SETUP.md#enable-graceful-shutdown) and [Apple Shortcuts and NFC](SOLOIST_DEVICE_SETUP.md#end-session-from-apple-shortcuts). Supported linked players can also [start a session after power-on](SOLOIST_DEVICE_SETUP.md#start-a-session-on-power-on).
@@ -117,18 +109,18 @@ Use **Player settings → Announcements** to upload MP3s to the shared library. 
 - **QR Codes** lets guests choose **Request from your phone** or **Wi-Fi QR Code** when Wi-Fi is configured. Host Desk also offers its own QR link, which requires host sign-in.
 - **Setup & troubleshooting → Generate QR Code Flyer** downloads a color or black-and-white PDF with the guest URL and joining instructions. Print at actual size and trim to **5 inches wide by 8.5 inches tall**.
 - Add the Guest Page or Host Desk to your phone's Home Screen. While signed in as host, use the UnicornTunes logo to switch between pages. The Home Screen app checks for updated frontend files when you bring it back to the foreground.
-- Open `/display` directly for the **Guest kiosk** with larger controls and a guest QR. Use `/legacy` for **Guest kiosk for older iPads**. Find both URLs under **Setup & troubleshooting → Guest kiosk**. Both offer **Next guest** and reset the visitor after two idle minutes while retaining submitted requests and votes. Legacy iPad compatibility still needs on-device verification.
+- Open `/display` directly for the full-width **Guest kiosk** with large touch controls, a search and browse pane, and Now Playing and Coming up kept beside it. Use `/legacy` for **Guest kiosk for older iPads**. Find both URLs under **Setup & troubleshooting → Guest kiosk**. Both offer **Next guest** and reset the visitor after two idle minutes while retaining submitted requests and votes. Legacy iPad compatibility still needs on-device verification.
 
 ### Guest features
 
-- Search Spotify by song, artist, album, or release year. Use **Artist Only** to choose an artist and browse tracks, or **Song Title Only** to narrow a search.
-- Browse **House Favorites**, enabled **Playlists**, or **Browse Local Files** when an indexed local library is linked. Keep browsing while requesting tracks, then close the dialog to return to Now Playing and the queue.
+- Search by song or artist directly on the mobile Guest Page or kiosk. Use the search filters to narrow by album, release year, or source. Use **Artist Only** to choose an artist and browse tracks, or **Song Title Only** to narrow a search.
+- Browse **House Favorites**, enabled **Playlists**, or **Local Music** when an indexed local library is linked. Keep browsing while requesting tracks, then close the dialog to return to Now Playing and the queue.
 - Choose a guest name, request songs, and vote on waiting requests. Your request starts with your vote. Guests can also **Like this song** during playback.
-- Open **Room stats** for recent history, top tracks, trends, and a shareable recap. Eligible tracks can be requested from the stats. Signed-in hosts can add House Favorites from stats, Now Playing, search, local browsing, and playlists.
+- Tap **Top 40** on mobile or kiosk to open **Room Stats** at Top 40 played. The same panel offers recent history, trends, date ranges, and a shareable recap. Eligible tracks can be requested from the stats. Signed-in hosts can add House Favorites from stats, Now Playing, search, local browsing, and playlists.
 - When a gathering has a theme, suggested searches, or request restrictions, **Gathering Details** shows the shortcuts and active rules. Expand **See upcoming background tracks** for Spotify's preview when it is available. The request queue shows guest requests separately.
 - **Coming up** shows the name and playback time of the latest confirmed announcement for the current gathering.
 
-In fair mode, your first request per gathering gets a protected turn, every third selection goes to the oldest waiting request, and the selected next request is locked. **New gathering** resets event fairness and Tonight stats while preserving history. See [Room features](ROOM_FEATURES.md) for queue, guest identity, and play-count details.
+In fair mode, your first request per gathering gets a protected turn, every third selection goes to the oldest waiting request, and the selected next request is locked. Outside those protected turns, requests beyond a guest’s first five waiting tracks can yield to guests with fewer songs waiting. **New gathering** resets event fairness and Tonight stats while preserving history. See [Room features](ROOM_FEATURES.md) for queue, guest identity, and play-count details.
 
 ### Share Spotify playlists
 
@@ -140,7 +132,11 @@ By default, UnicornTunes limits the library to playlists the connected account o
 
 Set up [MPD and the restricted playback helper](LOCAL_FILES.md) to request music stored on the playback device. Once linked and indexed, local tracks can share the same request queue with Spotify. Local-only entries inside a Spotify playlist cannot be requested through Spotify.
 
-For multiple linked players, use the **Local Music Manager** to upload batches to an idle Parent and sync its library to Child players. [Parent library setup and sync](LOCAL_FILES.md#manage-and-sync-the-parent-library)
+### Sync a library across players
+
+Assign one linked player as the **Parent** and the others as **Children** in **Player settings**. Use the Parent’s **Local Music Manager** to upload batches and mirror its library across the Children. Players that keep separate libraries can stay **Solitary**.
+
+Choose **Preview sync** on the Parent to see what would be added, replaced, or removed on each Child, along with staging space and missing loudness measurements. Preview can run during playback, though checksum reads may cause stutter. Stop playback before applying **Force sync**, which reports transfer progress and per-player results. [Parent library setup and sync](LOCAL_FILES.md#manage-and-sync-the-parent-library)
 
 After adding or replacing music, scan library changes. Optional loudness matching measures the original files and adjusts MPD volume per track. Changing the loudness target or calibration reference reuses existing measurements.
 
