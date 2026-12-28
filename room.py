@@ -7,6 +7,7 @@ import secrets
 import sqlite3
 import os
 import time
+from collections import Counter
 from datetime import datetime, timedelta
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
@@ -14,6 +15,8 @@ from zoneinfo import ZoneInfo
 import foxtunes as f
 import announcement_audio
 from request_history import RequestHistory
+
+SOFT_WAITING_LIMIT = 5
 
 SHY = '<Shy guy - name not provided>'
 TIMELINE_ACTIONS = {'open_requests', 'close_requests', 'pause_playback', 'resume_playback',
@@ -105,6 +108,7 @@ def timeline_settings(value, data, enabled_voices, previous_entries, library, fi
 COPY = {
     'tagline': "THE ROOM'S SOUNDTRACK",
     'headline': 'What should we play next?',
+    'idle_headline': 'Welcome to UnicornTunes',
     'footer': 'One room. Everyone gets a say.'}
 PRESETS = {
     'tagline': ["THE ROOM'S SOUNDTRACK", 'YOUR PEOPLE. YOUR SOUNDTRACK.', 'POWERED BY GOOD TASTE. MOSTLY.', 'THE SOUND OF HANGING OUT.'],
@@ -254,13 +258,18 @@ class RoomFeatures(RequestHistory):
             names = [v[0] or SHY for v in self.db.execute('SELECT voter_name FROM votes WHERE song=? AND guest!=? ORDER BY rowid', (r['id'], r['guest']))]
             result.append(dict(json.loads(r['metadata']), id=r['id'], state=r['state'], votes=r['votes'],
                                voted=bool(r['voted']), mine=r['guest'] == guest, requested_by=r['requested_by'] or SHY,
-                               upvoted_by=names, guaranteed=bool(r['guaranteed']), created=r['created']))
+                               upvoted_by=names, guaranteed=bool(r['guaranteed']), created=r['created'],
+                               queue_guest=r['guest']))
         return result
 
     def queue(self, sid):
         rows = self.queue_rows(sid)
         handed = sorted([r for r in rows if r['state'] != 'waiting'], key=lambda r: r['id'])
         waiting = [r for r in rows if r['state'] == 'waiting']
+        guest_waiting = Counter()
+        for row in waiting:
+            guest_waiting[row['queue_guest']] += 1
+            row['overflow'] = guest_waiting[row['queue_guest']] > SOFT_WAITING_LIMIT
         reserved = self.meta('next_request')
         locked = next((r for r in waiting if r['id'] == reserved), None)
         ordered = []
@@ -271,16 +280,25 @@ class RoomFeatures(RequestHistory):
             waiting.remove(locked)
             count += 1
         fair_queue = self.gathering_rules()['fair_queue']
+        def vote_order(row):
+            return (-row['votes'], row['created'], row['id'])
+
         while waiting:
             if fair_queue and (count + 1) % 3 == 0:
                 chosen = min(waiting, key=lambda r: (r['created'], r['id']))
             elif fair_queue and any(r['guaranteed'] for r in waiting):
                 chosen = next(r for r in waiting if r['guaranteed'])
             else:
-                chosen = min(waiting, key=lambda r: (-r['votes'], r['created'], r['id']))
+                chosen = min(waiting, key=vote_order)
+                if chosen['overflow']:
+                    alternatives = (r for r in waiting
+                                    if not r['overflow'] and guest_waiting[r['queue_guest']] < guest_waiting[chosen['queue_guest']])
+                    chosen = min(alternatives, key=vote_order, default=chosen)
             ordered.append(chosen)
             waiting.remove(chosen)
             count += 1
+        for row in rows:
+            del row['queue_guest']
         return handed + ordered
 
     def reserve_next(self):
@@ -784,6 +802,7 @@ class RoomFeatures(RequestHistory):
         expiry_warning = expires if type(expires) in (float, int) and 0 < expires <= time.time() + warn_days * 86400 else None
         wifi = self.meta('guest_wifi', {})
         return {'welcome_headline': welcome,
+                'session_active': self.session_started or self.enabled,
                 'guest_wifi_available': bool(wifi.get('ssid')),
                 'guest_wifi_popup': {
                     'title': wifi.get('popup_title') or 'Join the Wi-Fi network',

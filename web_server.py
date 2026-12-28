@@ -122,6 +122,7 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures,
         self.room_init()
         self.idle_ready = False
         self.background_request_hold = None
+        self.session_started = False
         self.local_init()
         self.diagnostics = Diagnostics()
         self.account_cache = {'status':'unverified','display_name':None,'verified_at':None}
@@ -637,6 +638,7 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures,
         self.timeline_boundary = None
         self.check_soloist_on_session_start()
         self.enabled, self.reason, self.error = True, '', ''
+        self.session_started = True
         self.idle_ready = idle
         self.background_request_hold = None
         self.startup_settle_until = time.monotonic() + 25
@@ -1415,6 +1417,7 @@ class App(RoomFeatures, LocalPlayback, BackgroundPlayback, DiagnosticFeatures,
             # Commit only after the whole proposal validates, including persistence.
             f.private_write(self.data / 'settings.json', {'device': device, 'accepting': accepting})
             self.device, self.accepting, self.enabled = device, accepting, enabled
+            self.session_started = self.session_started or enabled
             self.reason = '' if enabled else 'Handoff stopped by host.'
             self.error = ''
             self.next_poll = 0

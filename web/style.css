@@ -393,3 +393,7 @@
   }
 }
 #request-timing-dialog .buttons { justify-content: center; }
+
+.browse-stats-label { display: flex; flex-direction: column; gap: 2px; }
+.browse-stats-label small { color: #c7c8ca; font-size: .85em; font-weight: 500; }
+.display-mode .kiosk-browse-cards #open-top-forty .browse-stats-label { color: inherit; }

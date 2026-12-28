@@ -87,13 +87,13 @@ function mountKioskLayout(){
     for(const [id,title,description] of [
         ['open-favorites','House Favorites','Explore the host’s favorites'],
         ['open-playlists','Playlists','Browse the host’s playlists'],
-        ['browse-local','Local Music','Browse the local music library'],
-        ['open-top-forty','Top 40','See the room’s most played tracks']
+        ['browse-local','Local Music','Browse the local music library']
     ]){
         const action=$(id);
         action.replaceChildren(action.querySelector('img'),el('strong',title),el('span',description));
         cards.append(action);
     }
+    cards.append($('open-top-forty'));
     scrollPane.append(searchSection,browse);
     const toolbar=$('room-toolbar');
     const guestStatus=el('div',undefined,'kiosk-guest-status');
@@ -115,7 +115,11 @@ function renderKioskLayout(){
     const visibility=state.guest_controls||{};
     const context=$('kiosk-context-name');
     const theme=$('theme-name').textContent.trim();
-    if(!$('theme-banner').hidden&&theme){
+    const idle=state.session_active===false;
+    context.hidden=idle&&!state.room.copy.idle_headline?.trim();
+    if(idle){
+        context.textContent=state.room.copy.idle_headline||'';
+    }else if(!$('theme-banner').hidden&&theme){
         context.textContent=theme;
     }else{
         renderHeadline(context,state.welcome_headline||'UnicornTunes',state.headline_accent);
@@ -280,13 +284,14 @@ function addHeadlineAccent(grid,input,id,value){
 }
 function renderCopy(){
     const c=state.room.copy;
-    const text={tagline:c.tagline,headline:state.welcome_headline??c.headline,footer:c.footer};
+    const idle=location.pathname!=='/host'&&state.session_active===false;
+    const text={tagline:c.tagline,headline:idle?c.idle_headline:state.welcome_headline??c.headline,footer:c.footer};
     for(const [key,value] of Object.entries(text)){
         const node=$('copy-'+key);
         const shown=(value||'').trim();
         node.hidden=!shown;
-        if(key==='headline')renderHeadline(node,shown,state.headline_accent,
-            state.welcome_headline==null&&shown==='What should we play next?'&&!state.headline_accent);
+        if(key==='headline')renderHeadline(node,shown,idle?'':state.headline_accent,
+            !idle&&state.welcome_headline==null&&shown==='What should we play next?'&&!state.headline_accent);
         else node.textContent=shown;
     }
 }
@@ -310,16 +315,17 @@ function renderUpcomingTracks(items){
     }
 }
 function renderGatheringDetails(room){
+    const theme=location.pathname!=='/host'&&state.session_active===false?'':room.theme;
     const searches=room.theme_searches||[], summary=[];
     if(searches.length)summary.push('Tap a shortcut to search for songs.');
     if(room.fair_queue)summary.push('Fair queue is on.');
     if(room.block_explicit)summary.push('Explicit and unrated requests are blocked.');
     if(room.max_minutes)summary.push('Request limit: '+room.max_minutes+' min per track.');
     if(room.repeat_minutes)summary.push('Recently played requests can repeat after '+room.repeat_minutes+' min.');
-    const visible=Boolean(room.theme||searches.length||room.block_explicit||room.max_minutes||room.repeat_minutes);
+    const visible=Boolean(theme||searches.length||room.block_explicit||room.max_minutes||room.repeat_minutes);
     $('theme-banner').hidden=!visible;
-    $('theme-name').hidden=!room.theme;
-    $('theme-name').textContent=room.theme;
+    $('theme-name').hidden=!theme;
+    $('theme-name').textContent=theme;
     $('theme-summary').textContent=summary.join(' ')||'The host chose this theme for the current gathering.';
     const shortcuts=$('theme-searches');
     const revision=JSON.stringify(searches);
@@ -373,7 +379,7 @@ function renderGatheringGuestControls(){
     if(displayMode)$('guest-search-section').hidden=visibility.search===false&&visibility.local_files===false;
     $('theme-searches').hidden=visibility.search===false;
 }
-function renderRoom(){if(!state.room)return;renderQueueHelp();const favoriteHelp=$('favorite-host-help');if(favoriteHelp)favoriteHelp.hidden=!state.host;if(displayMode)$('kiosk-current').textContent='Current guest: '+state.profile.name;$('queue-policy').textContent=state.room.fair_queue?'Your first request each gathering gets a protected turn. Every third pick goes to the oldest waiting request. The next request is locked.':'Votes order waiting requests. The next selected request and songs handed to Spotify stay locked.';for(const song of state.queue){if(song.mine&&song.protected&&!announcedRequests.has(song.id)&&!displayMode){announcedRequests.add(song.id);notify(song.name+' is the next protected request. Spotify tracks may still play ahead of it.');}}renderCopy();renderGuestGreeting();$('guest-name').textContent=displayMode?(state.profile.named?'Change your name':'Add your name (optional)'):(state.profile.named?state.profile.name:'Set your name');if(!displayMode&&!document.body.classList.contains('mobile-guest')&&location.pathname!='/host'&&!state.profile.named&&!$('install-dialog').open&&!$('name-dialog').open)askName();renderGatheringDetails(state.room);renderGatheringGuestControls();if(displayMode)renderKioskLayout();const health=state.handoff;const parts=[health.status];if(!document.body.classList.contains('mobile-guest'))parts.push(state.accepting?'Requests open':'Requests paused');if(health.idle)parts.push('Player idle · ready for the next request');else if(!health.player_active)parts.push('No active Spotify player');if(state.host&&health.recovery)parts.push(health.recovery);if(health.stale)parts.push('Playback status is stale');if(health.status==='Needs attention')parts.push(state.host&&location.pathname==='/host'?health.reason:'Requests are waiting for the host to resume playback.');if(state.now&&!state.now.playing&&!health.idle)parts.push('Playback paused');$('playback-health').textContent=parts.join(' · ');$('playback-health').classList.toggle('health-alert',health.stale||health.status==='Needs attention');const upcoming=state.spotify_upcoming;if(!state.background){$('spotify-age').textContent='Background track order will appear when background music resumes.';renderUpcomingTracks([]);}else{$('spotify-age').textContent=upcoming.error?('Spotify queue unavailable: '+upcoming.error):(upcoming.updated?'Updated '+new Date(upcoming.updated*1000).toLocaleTimeString()+' · refreshes about every 30 seconds':'Waiting for Spotify queue snapshot.');if(upcoming.warning)$('spotify-age').textContent+=' · '+upcoming.warning;renderUpcomingTracks(upcoming.items);if(upcoming.updated&&!upcoming.items.length&&!upcoming.error&&!upcoming.warning)$('spotify-tracks').append(el('p','Spotify reports no upcoming tracks.','muted'));}if(state.now?.requested_by)$('now').append(el('p','Requested by '+state.now.requested_by));if(state.now?.playing&&state.background)$('now').append(el('p',location.pathname!=='/host'&&state.guest_controls&&Object.values(state.guest_controls).every(value=>value===false)?'Background music.':'Background music · make a request to join the mix.'));else if(health.idle&&state.now)$('now').append(el('p','Playback finished. The next request will start the music.'));if(state.play_id&&state.now?.playing){const reactions=el('div',undefined,'reactions');const count=state.reactions.reduce((sum,x)=>sum+x.count,0);const playId=state.play_id;const b=el('button',(state.liked?'♥ Liked':'♥ Like this song')+' · '+count,state.liked?'voted':'secondary');b.setAttribute('aria-pressed',String(!!state.liked));b.disabled=!!state.liked;b.onclick=protectedAction(async()=>{await api('/api/react',{reaction:'like',play:playId});await refresh();});reactions.append(b,el('small','Likes appreciate this song; queue upvotes choose what plays next.','muted'));$('now').append(reactions);}if(state.host&&location.pathname==='/host'&&(!configBuilt||configGathering!==state.gathering)){buildHostConfig();configBuilt=true;configGathering=state.gathering;}if(!state.host){configBuilt=false;$('room-host-tools').replaceChildren();}}
+function renderRoom(){if(!state.room)return;renderQueueHelp();const favoriteHelp=$('favorite-host-help');if(favoriteHelp)favoriteHelp.hidden=!state.host;if(displayMode)$('kiosk-current').textContent='Current guest: '+state.profile.name;$('queue-policy').textContent=state.room.fair_queue?'Your first request each gathering gets a protected turn. Every third pick goes to the oldest waiting request. The next request is locked.':'Votes order waiting requests. The next selected request and songs handed to Spotify stay locked.';$('queue-policy').textContent+=' Extra requests beyond five can yield to other guests.';for(const song of state.queue){if(song.mine&&song.protected&&!announcedRequests.has(song.id)&&!displayMode){announcedRequests.add(song.id);notify(song.name+' is the next protected request. Spotify tracks may still play ahead of it.');}}renderCopy();renderGuestGreeting();$('guest-name').textContent=displayMode?(state.profile.named?'Change your name':'Add your name (optional)'):(state.profile.named?state.profile.name:'Set your name');if(!displayMode&&!document.body.classList.contains('mobile-guest')&&location.pathname!='/host'&&!state.profile.named&&!$('install-dialog').open&&!$('name-dialog').open)askName();renderGatheringDetails(state.room);renderGatheringGuestControls();if(displayMode)renderKioskLayout();const health=state.handoff;const parts=[health.status];if(!document.body.classList.contains('mobile-guest'))parts.push(state.accepting?'Requests open':'Requests paused');if(health.idle)parts.push('Player idle · ready for the next request');else if(!health.player_active)parts.push('No active Spotify player');if(state.host&&health.recovery)parts.push(health.recovery);if(health.stale)parts.push('Playback status is stale');if(health.status==='Needs attention')parts.push(state.host&&location.pathname==='/host'?health.reason:'Requests are waiting for the host to resume playback.');if(state.now&&!state.now.playing&&!health.idle)parts.push('Playback paused');$('playback-health').textContent=parts.join(' · ');$('playback-health').classList.toggle('health-alert',health.stale||health.status==='Needs attention');const upcoming=state.spotify_upcoming;if(!state.background){$('spotify-age').textContent='Background track order will appear when background music resumes.';renderUpcomingTracks([]);}else{$('spotify-age').textContent=upcoming.error?('Spotify queue unavailable: '+upcoming.error):(upcoming.updated?'Updated '+new Date(upcoming.updated*1000).toLocaleTimeString()+' · refreshes about every 30 seconds':'Waiting for Spotify queue snapshot.');if(upcoming.warning)$('spotify-age').textContent+=' · '+upcoming.warning;renderUpcomingTracks(upcoming.items);if(upcoming.updated&&!upcoming.items.length&&!upcoming.error&&!upcoming.warning)$('spotify-tracks').append(el('p','Spotify reports no upcoming tracks.','muted'));}if(state.now?.requested_by)$('now').append(el('p','Requested by '+state.now.requested_by));if(state.now?.playing&&state.background)$('now').append(el('p',location.pathname!=='/host'&&state.guest_controls&&Object.values(state.guest_controls).every(value=>value===false)?'Background music.':'Background music · make a request to join the mix.'));else if(health.idle&&state.now)$('now').append(el('p','Playback finished. The next request will start the music.'));if(state.play_id&&state.now?.playing){const reactions=el('div',undefined,'reactions');const count=state.reactions.reduce((sum,x)=>sum+x.count,0);const playId=state.play_id;const b=el('button',(state.liked?'♥ Liked':'♥ Like this song')+' · '+count,state.liked?'voted':'secondary');b.setAttribute('aria-pressed',String(!!state.liked));b.disabled=!!state.liked;b.onclick=protectedAction(async()=>{await api('/api/react',{reaction:'like',play:playId});await refresh();});reactions.append(b,el('small','Likes appreciate this song; queue upvotes choose what plays next.','muted'));$('now').append(reactions);}if(state.host&&location.pathname==='/host'&&(!configBuilt||configGathering!==state.gathering)){buildHostConfig();configBuilt=true;configGathering=state.gathering;}if(!state.host){configBuilt=false;$('room-host-tools').replaceChildren();}}
 function field(grid,label,id,type='text',value=''){const wrap=el('label',label);const input=el(type==='textarea'?'textarea':'input');input.id=id;input.name=id;input.autocomplete='off';if(type!=='textarea')input.type=type;if(type==='number'){input.min='0';input.max='1440';input.step='1';}if(type==='checkbox')input.checked=Boolean(value);else input.value=value;wrap.append(input);grid.append(wrap);return input;}
 function gatheringRuleFields(grid,prefix,rules){
     const controls={};
@@ -419,6 +425,7 @@ appGrid.append(headlineFields);
 const mainHeadline=field(headlineFields,'Main headline','cfg-copy-headline','text',r.copy.headline);
 mainHeadline.maxLength=300;
 addHeadlineAccent(headlineFields,mainHeadline,'cfg-headline-accent',r.headline_accent);
+field(appGrid,'Idle welcome headline','cfg-copy-idle_headline','text',r.copy.idle_headline).maxLength=300;
 field(appGrid,'Footer tagline','cfg-copy-footer','text',r.copy.footer).maxLength=300;
 const roomStatus=el('p',undefined,'muted');
 roomStatus.setAttribute('role','status');
@@ -432,7 +439,7 @@ const reset=el('button','Restore default wording','secondary');
 reset.type='button';appActions.append(reset);appForm.append(appGrid,appActions,appStatus);
 const appAutosave=bindSettingsAutosave(appForm,{status:appStatus,read:()=>{
     const copy={};
-    for(const key of ['tagline','headline','footer'])copy[key]=$('cfg-copy-'+key).value;
+    for(const key of ['tagline','headline','idle_headline','footer'])copy[key]=$('cfg-copy-'+key).value;
     return {copy,headline_accent:$('cfg-headline-accent').value,timezone:$('cfg-timezone').value};
 },apply:value=>api('/api/host/config',value),saved:(_result,value)=>{
     if(value.defaults){configBuilt=false;refresh();}

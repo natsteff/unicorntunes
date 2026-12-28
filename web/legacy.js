@@ -141,7 +141,11 @@
     };
 
     function render() {
-        var wifi = state.guest_wifi_popup || {};
+        var wifi = state.guest_wifi_popup || {}, room = state.room || {}, copy = room.copy || {};
+        var welcome = state.session_active === false ? copy.idle_headline :
+            room.theme || state.welcome_headline || copy.headline || 'What should we play next?';
+        $('welcome-headline').textContent = welcome || '';
+        $('welcome-headline').hidden = !welcome;
         $('wifi-toggle').hidden = !state.guest_wifi_available;
         if (!state.guest_wifi_available && !$('wifi-code').hidden) { setWifiCode(false); }
         $('wifi-title').textContent = wifi.title || 'Join the Wi-Fi network';

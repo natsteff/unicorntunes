@@ -369,6 +369,35 @@ class RoomTests(unittest.TestCase):
         self.assertEqual(self.app.room['copy'], COPY)
         self.assertEqual(self.app.room['theme'], 'Metal night')
 
+    def test_idle_welcome_ignores_saved_player_and_survives_pause(self):
+        self.app.device = 'speaker'
+        self.app.set_meta('player_welcomes', {'speaker': 'Welcome to Garage'})
+        self.app.action(self.host, '/api/host/config', {'copy': {'idle_headline': 'Welcome, guests'}})
+        self.assertFalse(self.app.room_state(self.sids[1])['session_active'])
+        self.assertEqual(self.app.room_state(self.sids[1])['room']['copy']['idle_headline'], 'Welcome, guests')
+        self.app.session_started = True
+        self.assertTrue(self.app.room_state(self.sids[1])['session_active'])
+        self.assertEqual(self.app.room_state(self.sids[1])['welcome_headline'], 'Welcome to Garage')
+        self.app.finish_session_end('speaker', {})
+        self.assertFalse(self.app.room_state(self.sids[1])['session_active'])
+
+    def test_extra_requests_yield_to_another_guest_without_changing_locked_next(self):
+        guest, other = self.sids[1:3]
+        self.app.room['fair_queue'] = False
+        tracks = list(self.app.catalog)
+        for uri in tracks:
+            self.app.submit(guest, uri)
+        self.app.vote(other, 6)
+        self.assertEqual([row['id'] for row in self.app.queue(guest)][:2], [1, 6])
+        another = 'spotify:track:' + 'z' * 22
+        self.app.catalog[another] = dict(self.app.catalog[tracks[0]], uri=another)
+        self.app.submit(other, another)
+        queue = self.app.queue(guest)
+        self.assertEqual(queue[0]['id'], 1)
+        self.assertTrue(queue[0]['protected'])
+        self.assertLess([row['id'] for row in queue].index(7), [row['id'] for row in queue].index(6))
+        self.assertNotIn('queue_guest', queue[0])
+
     def test_player_wording_preserves_blank_and_restores_inheritance(self):
         host, session = self.app.session('')
         session['host'] = True

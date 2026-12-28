@@ -1374,6 +1374,7 @@ class LocalPlayback:
             self.db.execute("UPDATE plays SET outcome='unknown' WHERE outcome='observing'")
             self.db.executemany('INSERT OR REPLACE INTO room_meta VALUES(?,?)',
                                 [(key,json.dumps(value)) for key, value in settings.items()])
+        self.session_started = False
         self.local_active = self.now = self.observed_device = None
         self.spotify_upcoming = {'items':[], 'updated':0, 'error':''}
         self.boot_probe_devices.pop(device, None)
